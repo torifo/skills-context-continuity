@@ -451,3 +451,71 @@ test('decisions go to a per-session log, with the context figures behind an auto
   expect(JSON.stringify(last)).toContain('auto-check')
   expect(JSON.stringify(last)).toContain('\\"tokens\\":920')
 })
+
+const NOTE = 'context-refresh mod からの知らせ'
+const bash = async ($: Engine, extra: Record<string, unknown> = {}) =>
+  JSON.stringify(await $.tool.call({ tool: 'Bash', command: 'ls', ...extra } as never))
+
+test('mid-turn: under 80% a tool result carries no note', async ($, on) => {
+  world($, on, { percent: 72 })
+  on('tool.call', () => ({ result: {} }) as never)
+  await boot($)
+  await startTurn($)
+  expect(await bash($)).not.toContain(NOTE)
+})
+
+test('mid-turn: the 11/27 case, a turn that starts at 72% is asked once when it passes 80%, and told firmly at 90%', async ($, on) => {
+  const w = world($, on, { percent: 72 })
+  on('tool.call', () => ({ result: {} }) as never)
+  await boot($)
+  await startTurn($)
+  expect(await bash($)).not.toContain(NOTE)
+
+  w.setPercent(82)
+  const asked = await bash($)
+  expect(asked).toContain('82%')
+  expect(asked).toContain('残りの作業を見積もってください')
+  expect(asked).toContain('mcp__context-refresh__refresh')
+  expect(await bash($)).not.toContain(NOTE)
+
+  w.setPercent(91)
+  const told = await bash($)
+  expect(told).toContain('91%')
+  expect(told).toContain('ほかの作業より先に')
+  expect(await bash($)).not.toContain(NOTE)
+  expect(w.logs.at(-1)?.text).toContain('"event":"mid-turn-note"')
+})
+
+test('mid-turn: a turn that starts at 82% is asked at its first tool call, and the next turn is asked again', async ($, on) => {
+  world($, on, { percent: 82 })
+  on('tool.call', () => ({ result: {} }) as never)
+  await boot($)
+  await startTurn($)
+  expect(await bash($)).toContain(NOTE)
+  expect(await bash($)).not.toContain(NOTE)
+  await startTurn($)
+  expect(await bash($)).toContain(NOTE)
+})
+
+test('mid-turn: a subagent\'s tool calls and a refresh under way get no note', async ($, on) => {
+  world($, on, { percent: 82 })
+  on('tool.call', () => ({ result: {} }) as never)
+  await boot($)
+  await startTurn($)
+  expect(await bash($, { agentId: 'a1' })).not.toContain(NOTE)
+  await callTool($)
+  expect(await bash($)).not.toContain(NOTE)
+})
+
+test('mid-turn: the model answering the note by calling the tool runs the refresh as usual', async ($, on) => {
+  const w = world($, on, { percent: 82 })
+  on('tool.call', () => ({ result: {} }) as never)
+  await boot($)
+  const turnId = await startTurn($, '長い作業をして')
+  expect(await bash($)).toContain(NOTE)
+  expect(JSON.stringify(await callTool($))).toContain('Context at Save には 82% と書くこと')
+  await endTurn($, turnId)
+  await w.clock.advance(400)
+  expect(w.compactedTo).toEqual([RESET])
+  expect(w.prompts[0]).toContain('context-restore')
+})
