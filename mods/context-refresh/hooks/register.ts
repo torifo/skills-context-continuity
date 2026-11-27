@@ -283,7 +283,6 @@ async function finish($: EngineInterface, outcome: { failed: string } | 'restore
   restoreTurnId = undefined
   $.ui.status(undefined)
   if (outcome === 'restored') {
-    $.ui.toast('context-refresh: 復元完了')
     await notify($, '✅ refresh 完了', isSessionKept ? '作業を再開しました（session_id 維持）' : '作業を再開しました（session_id が変化）')
   } else {
     $.ui.toast(`context-refresh: ${outcome.failed}`)
@@ -307,7 +306,6 @@ async function bindSnapshotTurn($: EngineInterface) {
   startedAt = await $.clock.now()
   snapshotTurnId = currentTurnId
   phase = 'snapshotting'
-  $.ui.status('refresh: snapshot…')
   await log($, 'bind', { snapshotTurnId })
 }
 
@@ -317,7 +315,6 @@ async function start($: EngineInterface, percent?: number): Promise<string> {
   autoAt = percent
   percentAtStart = (await $.session.usage()).context.percent
   phase = 'pending'
-  $.ui.status('refresh: 開始待ち…')
   const trigger = percent === undefined ? '手動' : `自動 ${percent}%`
   await log($, 'start', { trigger })
   // A command.run hook may not submit (it would wait on its own turn): defer to a timer.
@@ -354,7 +351,6 @@ function emptyConversation($: EngineInterface, tries = 0) {
       isSessionKept = before === after
       phase = 'restoring'
       restoreTurnId = undefined
-      $.ui.status('refresh: restore…')
       $.ui.log(`context-refresh: 会話を空にしました（session_id ${after}${isSessionKept ? ' 維持' : ` ← ${before} から変化`}）`)
       await log($, 'emptied', { isSessionKept, snapshotPath })
       $.prompt.submit({ text: restorePrompt(snapshotPath, transcriptPath) }).catch(error => void log($, 'submit-failed', { error: String(error) }))
@@ -445,7 +441,6 @@ export const register: Register = on => {
           snapshotPath = found.path
           await appendToSnapshot($)
           phase = 'compacting'
-          $.ui.status('refresh: 会話を空に…')
           emptyConversation($)
         }
       }
@@ -459,7 +454,6 @@ export const register: Register = on => {
         const now = await $.clock.now()
         await log($, 'auto-check', { tokens, window, percent, autoPercent, isCoolingDown: now < autoCooldownUntil })
         if (now >= autoCooldownUntil) {
-          $.ui.toast(`context-refresh: コンテキスト ${percent}% のため自動 refresh します`)
           await start($, percent)
         }
       }
