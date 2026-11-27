@@ -6,6 +6,9 @@ const COMMAND = 'context-refresh'
 const TOOL = 'refresh'
 const TOOL_FULL = 'mcp__context-refresh__refresh'
 const DEFAULT_AUTO_PERCENT = 90
+const DEFAULT_NOTE_PERCENT = 80
+// Past this a snapshot turn may no longer fit (97% was refused twice), so the note stops leaving it to judgement.
+const URGENT_PERCENT = 90
 const WAIT_LIMIT_MS = 10 * 60 * 1000
 const AUTO_COOLDOWN_MS = 30 * 60 * 1000
 
@@ -22,6 +25,10 @@ let armedPath = ''
 let didReset = false
 let isSessionKept = true
 let autoPercent = DEFAULT_AUTO_PERCENT
+let notePercent = DEFAULT_NOTE_PERCENT
+// The mid-turn note is given once per level in a turn: 1 at notePercent, 2 at URGENT_PERCENT.
+let notedTurnId: string | undefined
+let notedLevel = 0
 // Set only for an automatic run: the person may be away, so it reports by macOS notification.
 let autoAt: number | undefined
 let autoCooldownUntil = 0
@@ -56,6 +63,18 @@ const toolResult = () =>
   '受け付けました。このターンのうちに context-snapshot-refresh スキルでスナップショットを書き、「スナップショット作成完了」とだけ返してターンを終えてください。' +
   'ターン終了後に context-refresh mod が会話を空にし（session_id 維持）、context-restore を自動で始めます。' +
   savedAt()
+
+const longWorkNote = (percent: number) =>
+  `context-refresh mod からの知らせ: コンテキスト使用率が ${percent}% です。この依頼の残りの作業を見積もってください。` +
+  '残りが長い（目安: ツール呼び出しがあと 15 回以上、大きなファイルや長い出力を扱う、サブエージェントの結果を待つ）なら、' +
+  `いまの手順を区切りのよい所まで終えてから ${TOOL_FULL} を呼び、その結果の指示に従ってください。` +
+  'スナップショットには、この依頼の残りの作業を「次にやること」として具体的に書くこと。' +
+  '残りが短いなら、呼ばずにそのまま終えてください。この知らせのことはユーザーへの返事に書かなくてよいです。'
+
+const urgentNote = (percent: number) =>
+  `context-refresh mod からの知らせ: コンテキスト使用率が ${percent}% です。これ以上進めると、スナップショットを書く余裕がなくなります。` +
+  `いまの手順だけ終えたら、ほかの作業より先に ${TOOL_FULL} を呼び、その結果の指示に従ってください。` +
+  'スナップショットには、この依頼の残りの作業を「次にやること」として具体的に書くこと。'
 
 const restorePrompt = (path: string, transcript: string) =>
   `${RESTORE_MARK}（session_id は維持）。context-restore スキルの手順で作業を再開してください。` +
@@ -118,13 +137,29 @@ function snapshotKey(dir: string): string {
   return key
 }
 
-async function readAutoPercent($: EngineInterface): Promise<number> {
+async function readConfigPercent($: EngineInterface, key: string, fallback: number): Promise<number> {
   const config = `${await home($)}/.claude/hooks/ctx-config.sh`
-  if (!(await $.fs.exists(config))) return DEFAULT_AUTO_PERCENT
-  const found = /^\s*CTX_AUTO_REFRESH_THRESHOLD=["']?(\d+)/m.exec(await $.fs.read(config))
+  if (!(await $.fs.exists(config))) return fallback
+  const found = new RegExp(`^\\s*${key}=["']?(\\d+)`, 'm').exec(await $.fs.read(config))
   const n = Number.parseInt(found?.[1] ?? '', 10)
 
-  return Number.isFinite(n) && n > 0 && n <= 100 ? n : DEFAULT_AUTO_PERCENT
+  return Number.isFinite(n) && n > 0 && n <= 100 ? n : fallback
+}
+
+// A turn that starts under autoPercent can fill the window before it ends (11/27: 72% -> 98% in one turn), so the model is asked from inside it.
+async function midTurnNote($: EngineInterface): Promise<string | undefined> {
+  const { percent } = (await $.session.usage()).context
+  if (percent === undefined) return undefined
+  if (notedTurnId !== currentTurnId) {
+    notedTurnId = currentTurnId
+    notedLevel = 0
+  }
+  const level = percent >= URGENT_PERCENT ? 2 : percent >= notePercent ? 1 : 0
+  if (level <= notedLevel) return undefined
+  notedLevel = level
+  await log($, 'mid-turn-note', { percent, level, turnId: currentTurnId })
+
+  return level === 2 ? urgentNote(percent) : longWorkNote(percent)
 }
 
 async function resolveSnapshotPath($: EngineInterface, dir?: string): Promise<string> {
@@ -368,7 +403,8 @@ export const register: Register = on => {
       description: 'snapshot → 会話を完全に空に（session_id 維持）→ context-restore',
     })
     await $.tool.register({ name: TOOL, description: TOOL_DESCRIPTION, isDeferred: false })
-    autoPercent = await readAutoPercent($).catch(() => DEFAULT_AUTO_PERCENT)
+    autoPercent = await readConfigPercent($, 'CTX_AUTO_REFRESH_THRESHOLD', DEFAULT_AUTO_PERCENT).catch(() => DEFAULT_AUTO_PERCENT)
+    notePercent = await readConfigPercent($, 'CTX_HIGH_THRESHOLD', DEFAULT_NOTE_PERCENT).catch(() => DEFAULT_NOTE_PERCENT)
 
     return next(e)
   })
@@ -413,6 +449,15 @@ export const register: Register = on => {
 
     return { deny: 'context-refresh を開始できませんでした。ユーザーに /context-refresh を打つよう伝えてください。' }
   })
+
+  // Any other tool's result carries the note, which the model reads and the person never sees.
+  on('tool.call', async ($, e, next) => {
+    const ran = await next(e)
+    if (e.agentId !== undefined || e.tool === TOOL_FULL || phase !== 'idle' || ran.deny !== undefined) return ran
+    const note = await midTurnNote($).catch(() => undefined)
+
+    return note === undefined ? ran : { ...ran, context: [...(ran.context ?? []), note] }
+  }).catch(($, e, next) => next(e))
 
   // Keep no summary, only the one message the engine requires; the snapshot file carries the state.
   on('session.compact', ($, e, next) => {
