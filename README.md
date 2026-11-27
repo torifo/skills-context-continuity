@@ -13,7 +13,7 @@
 - **`context-snapshot-clear`** — when context usage grows too large, snapshots the complete session state (goals in the user's own words, decisions, in-progress code, errors verbatim, executable next actions), then `/clear`s. Git state (`git status` / `diff` / `diff --cached`) is dumped verbatim to a `.git.txt` sidecar by shell redirection — the model never re-emits what already exists on disk, which keeps snapshotting fast.
 - **`context-restore`** — after `/clear` (or a fresh session in the same directory), reads the snapshot back, reports the restored goal, resumes work, and deletes the snapshot + sidecar.
 - **`hooks/`** — `snapshot-path.sh` (single source of truth for the snapshot path) and `restore-context.sh` (a `UserPromptSubmit` hook that auto-injects a fresh snapshot into context, so restoration needs zero manual steps), plus their PowerShell twins `snapshot-path.ps1` / `restore-context.ps1` for native Windows.
-- **`context-snapshot-refresh`** + **`mods/context-refresh`** (experimental) — `/context-refresh`: the same snapshot, but instead of `/clear` a mod empties the conversation in place, so the session id stays and `/resume` keeps one session. The mod then starts `context-restore` by itself, and also runs the whole thing automatically when a turn ends at 90% context or more. See [/context-refresh](#context-refresh-keep-the-session-id).
+- **`context-snapshot-refresh`** + **`mods/context-refresh`** (experimental) — `/context-refresh`: the same snapshot, but instead of `/clear` a mod empties the conversation in place, so the session id stays and `/resume` keeps one session. The mod then starts `context-restore` by itself, and also runs the whole thing automatically when a turn ends at 90% context or more. Inside a long turn it asks Claude, from 80% on, to refresh before going further. See [/context-refresh](#context-refresh-keep-the-session-id).
 
 #### Why cwd-keyed paths
 
@@ -72,6 +72,15 @@ Experimental. Checked with the mod's tests (`claude plugin test mods/context-ref
 
 You can also just ask for it in plain words (「コンテキストリフレッシュして」, "refresh the context"). The mod registers a tool, `mcp__context-refresh__refresh`, that Claude calls first; Claude then writes the snapshot in the same turn and the mod does the rest. It also starts by itself when a turn ends normally with the context at 90% or more.
 
+A turn that starts below that can still fill the window before it ends: one real turn went from 72% to 98% in 142 tool calls, and the end-of-turn check never ran. So the mod also looks at the context after every tool call of the main conversation and, past a level, adds a note to that tool's result. Claude reads the note; you never see it.
+
+| Level | Note to Claude |
+|---|---|
+| 80% or more | Estimate what is left of this request. If it is long (15 or more tool calls, large files or long output, waiting on subagents), finish the current step and call the tool; if it is short, finish as you are. |
+| 90% or more | Finish only the current step, then call the tool before anything else: further on, a snapshot may no longer fit. |
+
+Each level is given once per turn, so a turn that starts above 80% is asked at its first tool call. A subagent's tool calls and a refresh already under way get no note. The snapshot records the rest of the request as its next actions, and the restore turn carries on from there. Whether Claude calls the tool is its own judgement: the note asks, it does not stop the turn.
+
 Install (macOS, Linux, WSL and native Windows). The mod runs inside Claude Code and calls no shell; on Windows it uses `USERPROFILE` and the `C:/…` form of paths, as `snapshot-path.ps1` does. Windows is checked with the mod's tests under Windows paths, not yet on a real machine.
 
 ```bash
@@ -93,7 +102,7 @@ Then add the mod folder to `~/.claude/settings.json`, turn off automatic compact
 { "env": { "CLAUDE_CODE_PLUGIN_DIRS": "~/.claude/mods/context-refresh", "DISABLE_AUTO_COMPACT": "1" } }
 ```
 
-`DISABLE_AUTO_COMPACT` turns off only Claude Code's automatic compaction. Recent versions (seen in 2.1.309) prepare the summary in the background and swap it in at around 73–79% of a 1M window, so the conversation is summarized before the mod's 90% is reached and the refresh never runs. Do not use `DISABLE_COMPACT` instead: it also switches off `/compact` and the compaction the mod uses to empty the conversation. With automatic compaction off, nothing steps in if a single turn takes the context from 90% past the limit; run `/compact` by hand if that happens.
+`DISABLE_AUTO_COMPACT` turns off only Claude Code's automatic compaction. Recent versions (seen in 2.1.309) prepare the summary in the background and swap it in at around 73–79% of a 1M window, so the conversation is summarized before the mod's 90% is reached and the refresh never runs. Do not use `DISABLE_COMPACT` instead: it also switches off `/compact` and the compaction the mod uses to empty the conversation. With automatic compaction off, a single turn that runs past the limit is held back only by the mod's notes at 80% and 90%, which ask Claude to refresh and do not force it; run `/compact` by hand if a turn fills the window anyway.
 
 The setting is read when a session's process starts, so a session that was already running before you installed the mod (a long-lived desktop app session, for example) does not have it. Restart that process and reopen the session: quit the desktop app with ⌘Q and open the session again, or in a terminal exit and run `claude --resume <session id>`. The session id stays the same and the mod is loaded. `claude plugin list` shows `context-refresh@inline ... ✔ loaded` when the setting is picked up.
 
@@ -101,7 +110,7 @@ If you ask for a refresh in a session without the mod, `context-snapshot-refresh
 
 Optional, read from `~/.claude/hooks/` if present (not bundled):
 
-- `ctx-config.sh` setting `CTX_AUTO_REFRESH_THRESHOLD` changes the 90% trigger.
+- `ctx-config.sh` setting `CTX_AUTO_REFRESH_THRESHOLD` changes the 90% trigger, and `CTX_HIGH_THRESHOLD` the 80% at which the notes inside a turn begin.
 - `ctx-notify-send.sh "<title>" "<subtitle>" "<body>"` sends a desktop notification when an automatic run starts or finishes, and whenever a run stops partway (manual runs too). Without it (and always on Windows) the mod raises Claude Code's own notification instead; in the desktop app that reaches only your `Notification` hooks.
 
 Each session keeps the mod's last 300 decisions in `~/.claude/context-refresh-<session>.log`, to read when a refresh stops for no clear reason.
@@ -114,6 +123,7 @@ Each session keeps the mod's last 300 decisions in `~/.claude/context-refresh-<s
 | Descendant search depth | 3 levels | `hooks/restore-context.sh` → `find ... -maxdepth 3`; `hooks/restore-context.ps1` → `$depth -le 3` |
 | Two sessions clearing in the same directory | last writer wins (documented trade-off: after `/clear` the directory is the only stable handle) | by design; use distinct working directories if this bites |
 | Automatic `/context-refresh` | when a turn ends at 90% context or more | `CTX_AUTO_REFRESH_THRESHOLD` in `~/.claude/hooks/ctx-config.sh`; fallback `DEFAULT_AUTO_PERCENT` in `mods/context-refresh/hooks/register.ts` |
+| Notes to Claude inside a turn | from 80%, and firmly from 90% | `CTX_HIGH_THRESHOLD` in `~/.claude/hooks/ctx-config.sh` for the first; fallback `DEFAULT_NOTE_PERCENT`, and `URGENT_PERCENT` for the second, in `mods/context-refresh/hooks/register.ts` |
 
 ---
 
@@ -128,7 +138,7 @@ Each session keeps the mod's last 300 decisions in `~/.claude/context-refresh-<s
 - **`context-snapshot-clear`** — コンテキスト使用率が高くなったら、セッション状態の完全なスナップショット（ユーザーの言葉のままのゴール・決定事項・書きかけコード・エラー verbatim・実行可能な次アクション）を保存して `/clear`。git の状態（`status` / `diff` / `diff --cached`）はシェルのリダイレクトで `.git.txt` サイドカーへ全量退避 — ディスク上に既にあるものをモデルが再出力しないため、スナップショット作成が高速です。
 - **`context-restore`** — `/clear` 後（または同じディレクトリでの新セッション）にスナップショットを読み戻し、ゴールを報告して作業を再開し、スナップショットとサイドカーを削除します。
 - **`hooks/`** — `snapshot-path.sh`（スナップショットパスの単一情報源）と `restore-context.sh`（`UserPromptSubmit` フック。新鮮なスナップショットを自動注入するので、復元に手作業ゼロ）。Windows 用に PowerShell 版の `snapshot-path.ps1` / `restore-context.ps1` もあります。
-- **`context-snapshot-refresh`** ＋ **`mods/context-refresh`**（試験的）— `/context-refresh`：同じスナップショットを取ったうえで、`/clear` の代わりに mod が会話をその場で空にします。session id が変わらないので、`/resume` でも1つのセッションのままです。そのあと mod が `context-restore` を自動で起動します。ターン終了時にコンテキストが 90% 以上なら、この一連の流れを自動で実行します。詳しくは [/context-refresh](#context-refreshsession-id-を維持) を参照。
+- **`context-snapshot-refresh`** ＋ **`mods/context-refresh`**（試験的）— `/context-refresh`：同じスナップショットを取ったうえで、`/clear` の代わりに mod が会話をその場で空にします。session id が変わらないので、`/resume` でも1つのセッションのままです。そのあと mod が `context-restore` を自動で起動します。ターン終了時にコンテキストが 90% 以上なら、この一連の流れを自動で実行します。長いターンの途中でも、80% を超えたら「先にリフレッシュして」と Claude に知らせます。詳しくは [/context-refresh](#context-refreshsession-id-を維持) を参照。
 
 #### なぜ cwd キーなのか
 
@@ -187,6 +197,15 @@ Copy-Item -Force "$src\hooks\*.ps1", "$src\hooks\*.sh" "$env:USERPROFILE\.claude
 
 普通の言葉で頼むこともできます（「コンテキストリフレッシュして」など）。mod が `mcp__context-refresh__refresh` というツールを登録しており、Claude はまずそれを呼び、同じターンでスナップショットを書きます。残りは mod が進めます。ターンが普通に終わった時点でコンテキストが 90% 以上なら、自動で始まります。
 
+90% 未満で始まったターンでも、終わる前にウィンドウがいっぱいになることがあります。実際に、72% で始まった 1 つのターンがツール呼び出し 142 回で 98% まで増え、ターン終了時の判定が一度も動きませんでした。そこで mod は、本体の会話のツール呼び出しのたびにコンテキスト量を見て、決めた量を超えたらそのツールの結果に知らせを足します。知らせは Claude が読むもので、画面には出ません。
+
+| 量 | Claude への知らせ |
+|---|---|
+| 80% 以上 | この依頼の残りを見積もる。長い（ツール呼び出しがあと 15 回以上、大きなファイルや長い出力を扱う、サブエージェントの結果を待つ）なら、いまの手順を区切りまで終えてツールを呼ぶ。短ければそのまま終える。 |
+| 90% 以上 | いまの手順だけ終えたら、ほかより先にツールを呼ぶ。これ以上進むと、スナップショットを書く余裕がなくなる。 |
+
+それぞれ 1 つのターンに 1 回だけ出すので、80% 以上で始まったターンでは最初のツール呼び出しで聞きます。サブエージェントのツール呼び出しと、リフレッシュの実行中には出しません。スナップショットには依頼の残りを次のアクションとして書き、復元のターンがそこから続けます。ツールを呼ぶかどうかは Claude の判断です。知らせは頼むだけで、ターンを止めはしません。
+
 インストール（macOS・Linux・WSL・ネイティブ Windows）。mod は Claude Code の中で動き、シェルを呼びません。Windows では `snapshot-path.ps1` と同じく `USERPROFILE` と `C:/…` 形式のパスを使います。Windows は Windows 形式のパスでの mod のテストで確認しており、実機ではまだ試していません。
 
 ```bash
@@ -208,7 +227,7 @@ Copy-Item -Recurse -Force "$src\mods\context-refresh" "$env:USERPROFILE\.claude\
 { "env": { "CLAUDE_CODE_PLUGIN_DIRS": "~/.claude/mods/context-refresh", "DISABLE_AUTO_COMPACT": "1" } }
 ```
 
-`DISABLE_AUTO_COMPACT` は Claude Code の自動 compact だけを止めます。最近のバージョン（2.1.309 で確認）は要約を裏で先に作っておき、1M のうち 73〜79% ほどで会話を差し替えます。これを止めないと、mod の 90% に届く前に会話が要約に置き換わり、リフレッシュが動きません。`DISABLE_COMPACT` は使わないでください。手動の `/compact` と、mod が会話を空にするのに使う compact まで止まります。自動 compact を止めると、1つのターンで 90% から上限を超えたときに止める仕組みがなくなります。そのときは手動で `/compact` してください。
+`DISABLE_AUTO_COMPACT` は Claude Code の自動 compact だけを止めます。最近のバージョン（2.1.309 で確認）は要約を裏で先に作っておき、1M のうち 73〜79% ほどで会話を差し替えます。これを止めないと、mod の 90% に届く前に会話が要約に置き換わり、リフレッシュが動きません。`DISABLE_COMPACT` は使わないでください。手動の `/compact` と、mod が会話を空にするのに使う compact まで止まります。自動 compact を止めると、1つのターンが上限まで進むのを抑えるのは、mod が 80% と 90% で出す知らせだけになります。知らせは Claude に頼むもので、強制はしません。それでもいっぱいになったら、手動で `/compact` してください。
 
 この設定はセッションのプロセスが起動するときに読まれます。mod を入れる前から動いているセッション（長く開いたままのデスクトップアプリのセッションなど）には入りません。プロセスを起動し直してセッションを開き直してください。デスクトップアプリなら ⌘Q で終了してそのセッションを開き直し、ターミナルなら終了して `claude --resume <session id>` を実行します。session id はそのままで、mod が入ります。設定が読まれていれば、`claude plugin list` に `context-refresh@inline ... ✔ loaded` と出ます。
 
@@ -216,7 +235,7 @@ mod が入っていないセッションでリフレッシュを頼むと、`con
 
 次のファイルが `~/.claude/hooks/` にあれば使います（同梱していません）：
 
-- `ctx-config.sh` の `CTX_AUTO_REFRESH_THRESHOLD` で、自動起動の 90% を変えられます。
+- `ctx-config.sh` の `CTX_AUTO_REFRESH_THRESHOLD` で自動起動の 90% を、`CTX_HIGH_THRESHOLD` でターンの途中の知らせが始まる 80% を変えられます。
 - `ctx-notify-send.sh "<タイトル>" "<サブタイトル>" "<本文>"` があれば、自動実行の開始・完了と、途中で止まったとき（手動でも）をデスクトップ通知します。無ければ（Windows では常に）Claude Code 標準の通知を使います。デスクトップアプリでは、`Notification` フックにだけ届きます。
 
 mod の直近 300 件の判断は、セッションごとに `~/.claude/context-refresh-<セッション>.log` に残ります。理由が分からず止まったときに読みます。
@@ -229,3 +248,4 @@ mod の直近 300 件の判断は、セッションごとに `~/.claude/context-
 | 子ディレクトリ探索の深さ | 3階層 | `hooks/restore-context.sh` → `find ... -maxdepth 3`／`hooks/restore-context.ps1` → `$depth -le 3` |
 | 同一ディレクトリで2セッションが clear した場合 | 後勝ち（`/clear` 後はディレクトリが唯一の安定ハンドル、という設計上のトレードオフ） | 仕様。困る場合は作業ディレクトリを分ける |
 | `/context-refresh` の自動起動 | ターン終了時にコンテキスト 90% 以上 | `~/.claude/hooks/ctx-config.sh` の `CTX_AUTO_REFRESH_THRESHOLD`。無い場合は `mods/context-refresh/hooks/register.ts` の `DEFAULT_AUTO_PERCENT` |
+| ターンの途中の Claude への知らせ | 80% から。90% からは強めに | 1 つ目は `~/.claude/hooks/ctx-config.sh` の `CTX_HIGH_THRESHOLD`。無い場合の `DEFAULT_NOTE_PERCENT` と、2 つ目の `URGENT_PERCENT` は `mods/context-refresh/hooks/register.ts` |
