@@ -531,3 +531,23 @@ test('a subagent calling the refresh tool starts nothing: the main conversation 
   expect(w.compactions.length).toBe(0)
   expect(JSON.stringify(await $.command.run({ command: 'context-refresh' } as never))).toContain('context-refresh 開始')
 })
+
+test('a prompt that slips in after the snapshot and before the emptying is kept in the snapshot', async ($, on) => {
+  const w = world($, on)
+  await boot($)
+  await $.command.run({ command: 'context-refresh' } as never)
+  await w.clock.advance(1)
+  await toolTurn($, w.prompts[0]!)
+
+  // The compaction waits for the session to go idle: a queued prompt runs first.
+  const slipped = await startTurn($, 'ついでに README の誤字も直して')
+  await $.turn.complete({ reason: 'answer', answer: 'README の誤字を直しました', durationMs: 1, isAborted: false, turnId: slipped } as never)
+  const kept = w.logs.filter(l => l.path.endsWith('.md')).at(-1)?.text ?? ''
+  expect(kept).toContain('ついでに README の誤字も直して')
+  expect(kept).toContain('README の誤字を直しました')
+  expect(kept).toContain('# Claude Context Snapshot')
+
+  await w.clock.advance(400)
+  expect(w.compactedTo).toEqual([RESET])
+  expect(w.prompts[1]).toContain('context-restore')
+})
