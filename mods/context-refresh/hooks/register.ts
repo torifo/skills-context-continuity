@@ -85,6 +85,7 @@ const APPENDIX_TITLE = '## 付録：会話記録からの自動抽出（context-
 const WORDS_LIMIT = 500
 const WORDS_KEPT = 100
 const URLS_KEPT = 80
+const SLIPPED_KEPT = 4000
 const EDIT_TOOLS = ['Edit', 'Write', 'NotebookEdit', 'MultiEdit']
 const URL_PATTERN = /https?:\/\/[A-Za-z0-9\-._~:/?#@!$&*+,;=%]+/g
 // What reaches the conversation as a user message without the person having typed it.
@@ -367,6 +368,29 @@ async function start($: EngineInterface, percent?: number): Promise<string> {
   return `context-refresh 開始（${trigger}）: snapshot → 会話を0に → restore`
 }
 
+// /compact waits for the session to go idle, so a prompt queued during the snapshot turn runs first.
+// Its turn is not in the snapshot and is about to be emptied: write it into the snapshot.
+async function keepSlippedTurn($: EngineInterface, answer: string) {
+  if (snapshotPath === '' || currentTurnText.includes(REQUEST_MARK) || currentTurnText.includes(RESTORE_MARK)) return
+  try {
+    const text = [
+      '## スナップショットのあと、会話を空にする前に届いたやり取り',
+      'スナップショットを書いたあとに実行された。上の本文には入っていないので、復元のときに続きとして扱う。',
+      '',
+      '### 届いた依頼',
+      currentTurnText.slice(0, SLIPPED_KEPT),
+      '',
+      '### そのときの返事',
+      answer.slice(0, SLIPPED_KEPT),
+      '',
+    ].join('\n')
+    await $.fs.write(snapshotPath, `${(await $.fs.read(snapshotPath)).trimEnd()}\n\n${text}`)
+    await log($, 'slipped-turn', { turnId: currentTurnId, chars: currentTurnText.length })
+  } catch (error) {
+    await log($, 'slipped-turn-failed', { error: String(error) })
+  }
+}
+
 // Runs between turns: compaction rejects while a turn runs, so retry briefly.
 function emptyConversation($: EngineInterface, tries = 0) {
   $.clock.after(300, () => {
@@ -488,9 +512,12 @@ export const register: Register = on => {
           snapshotPath = found.path
           await appendToSnapshot($)
           phase = 'compacting'
+          didReset = false
           emptyConversation($)
         }
       }
+    } else if (phase === 'compacting' && !didReset) {
+      await keepSlippedTurn($, e.reason === 'refusal' ? '' : e.answer)
     } else if (phase === 'restoring') {
       // Without a recognised restore turn, the first turn that ends is the best evidence there is.
       if (restoreTurnId !== undefined && e.turnId !== restoreTurnId) return result
