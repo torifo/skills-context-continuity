@@ -62,6 +62,8 @@ const TOOL_DESCRIPTION =
 const toolResult = () =>
   '受け付けました。このターンのうちに context-snapshot-refresh スキルでスナップショットを書き、「スナップショット作成完了」とだけ返してターンを終えてください。' +
   'ターン終了後に context-refresh mod が会話を空にし（session_id 維持）、context-restore を自動で始めます。' +
+  // One file per session: sessions in the same folder refreshing together would read and delete each other's.
+  `スナップショットは必ず ${armedPath} に書くこと（このセッション専用の名前。スキルの Phase 1 の SNAP にはこのパスを入れ、snapshot-path が出すパスには書かない）。` +
   savedAt()
 
 const longWorkNote = (percent: number) =>
@@ -78,7 +80,8 @@ const urgentNote = (percent: number) =>
 
 const restorePrompt = (path: string, transcript: string) =>
   `${RESTORE_MARK}（session_id は維持）。context-restore スキルの手順で作業を再開してください。` +
-  `スナップショットが注入されていなければ ${path} を Read すること。` +
+  `このセッションのスナップショットは ${path} です。別のスナップショットが注入されていても使わず、このパスを Read すること。` +
+  `復元が済んだら、このパスと、同じ名前で .md を .git.txt に変えたファイルを消すこと。` +
   (transcript === '' ? '' : `スナップショットに無いことは、ユーザーに聞く前に、空にする前の会話の記録 ${transcript} を検索すること。`)
 
 const APPENDIX_TITLE = '## 付録：会話記録からの自動抽出（context-refresh mod が追記）'
@@ -169,12 +172,18 @@ async function resolveSnapshotPath($: EngineInterface, dir?: string): Promise<st
   return `${await home($)}/.claude/context_snapshot_${snapshotKey((await isWindows($)) ? toWindowsForm(raw) : raw)}.md`
 }
 
+// This session's own name: the folder's key plus the session id, which a refresh keeps.
+async function sessionSnapshotPath($: EngineInterface): Promise<string> {
+  return (await resolveSnapshotPath($)).replace(/\.md$/, `.s-${await $.session.id()}.md`)
+}
+
 // The model's shell may cd before it writes, so look for what this run wrote instead of predicting the name.
 async function findSnapshot($: EngineInterface): Promise<{ path: string } | { failed: string }> {
   const dir = `${await home($)}/.claude`
   const fresh = (await $.fs.list(dir))
     .filter(f => f.kind === 'file' && /^context_snapshot_.+\.md$/.test(f.name) && f.mtimeMs >= startedAt)
     .map(f => `${dir}/${f.name}`)
+  if (fresh.includes(armedPath)) return { path: armedPath }
   if (fresh.length === 0) return { failed: `今回のスナップショットが見つかりません（${dir}/context_snapshot_*.md）` }
   if (fresh.length === 1) return { path: fresh[0]! }
   const preferred = [await resolveSnapshotPath($), await resolveSnapshotPath($, await $.session.root()), armedPath]
@@ -336,7 +345,7 @@ async function bindSnapshotTurn($: EngineInterface) {
     percentAtStart = (await $.session.usage()).context.percent
   }
   clearWait()
-  armedPath = await resolveSnapshotPath($)
+  armedPath = await sessionSnapshotPath($)
   snapshotPath = ''
   transcriptPath = ''
   startedAt = await $.clock.now()

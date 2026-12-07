@@ -32,7 +32,7 @@ When you see these markers, immediately follow the procedure below.
 
 3. **Resume work** — continue from snapshot's next actions immediately, no re-explanation needed
 
-4. **Delete the snapshot** (per-cwd path; also remove the `.git.txt` sidecar that holds the verbatim git state):
+4. **Delete the snapshot** (per-cwd path; also remove the `.git.txt` sidecar that holds the verbatim git state): If the resume prompt names the snapshot path (a refresh does: one file per session), read that path, ignore any other snapshot the hook injected, and delete that path and its `.git.txt` instead of the per-cwd one.
    ```bash
    SNAP="$(bash ~/.claude/hooks/snapshot-path.sh)"; rm -f "$SNAP" "${SNAP%.md}.git.txt"
    ```

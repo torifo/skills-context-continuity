@@ -551,3 +551,19 @@ test('a prompt that slips in after the snapshot and before the emptying is kept 
   expect(w.compactedTo).toEqual([RESET])
   expect(w.prompts[1]).toContain('context-restore')
 })
+
+const OWN = '/home/u/.claude/context_snapshot_-work.s-sess-1-abcdef.md'
+
+test('sessions in one folder: the tool names a file of this session, and that file is the one restored', async ($, on) => {
+  // Another session in the same folder wrote the folder's shared name during this run.
+  const w = world($, on, { written: ['context_snapshot_-work.md', 'context_snapshot_-work.s-sess-1-abcdef.md'] })
+  await boot($)
+  const result = await toolTurn($, 'コンテキストリフレッシュして')
+  expect(result).toContain(OWN)
+  await w.clock.advance(400)
+  expect(w.compactedTo).toEqual([RESET])
+  expect(w.prompts[0]).toContain(OWN)
+  expect(w.prompts[0]).toContain('別のスナップショット')
+  expect(w.logs.some(l => l.path === OWN)).toBe(true)
+  expect(w.logs.some(l => l.path === SNAP)).toBe(false)
+})

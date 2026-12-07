@@ -122,6 +122,7 @@ Each session keeps the mod's last 300 decisions in `~/.claude/context-refresh-<s
 | Snapshot freshness window | 60 min (older snapshots are not auto-injected; `Read` them manually) | `hooks/restore-context.sh` → `is_fresh()` (`-mmin -60`); `hooks/restore-context.ps1` → `AddMinutes(-60)` |
 | Descendant search depth | 3 levels | `hooks/restore-context.sh` → `find ... -maxdepth 3`; `hooks/restore-context.ps1` → `$depth -le 3` |
 | Two sessions clearing in the same directory | last writer wins (documented trade-off: after `/clear` the directory is the only stable handle) | by design; use distinct working directories if this bites |
+| Two sessions refreshing in the same directory (`/context-refresh`, the mod) | no clash: the mod names one snapshot file per session (`context_snapshot_<cwd>.s-<session id>.md`), since a refresh keeps the session id | — |
 | Automatic `/context-refresh` | when a turn ends at 90% context or more | `CTX_AUTO_REFRESH_THRESHOLD` in `~/.claude/hooks/ctx-config.sh`; fallback `DEFAULT_AUTO_PERCENT` in `mods/context-refresh/hooks/register.ts` |
 | Notes to Claude inside a turn | from 80%, and firmly from 90% | `CTX_HIGH_THRESHOLD` in `~/.claude/hooks/ctx-config.sh` for the first; fallback `DEFAULT_NOTE_PERCENT`, and `URGENT_PERCENT` for the second, in `mods/context-refresh/hooks/register.ts` |
 
@@ -247,5 +248,6 @@ mod の直近 300 件の判断は、セッションごとに `~/.claude/context-
 | スナップショットの鮮度ウィンドウ | 60分（それより古いと自動注入されない。手動 `Read` は可能） | `hooks/restore-context.sh` → `is_fresh()`（`-mmin -60`）／`hooks/restore-context.ps1` → `AddMinutes(-60)` |
 | 子ディレクトリ探索の深さ | 3階層 | `hooks/restore-context.sh` → `find ... -maxdepth 3`／`hooks/restore-context.ps1` → `$depth -le 3` |
 | 同一ディレクトリで2セッションが clear した場合 | 後勝ち（`/clear` 後はディレクトリが唯一の安定ハンドル、という設計上のトレードオフ） | 仕様。困る場合は作業ディレクトリを分ける |
+| 同一ディレクトリで2セッションが refresh した場合（`/context-refresh`、mod） | ぶつからない：refresh は session id が変わらないので、mod がセッションごとのファイル名（`context_snapshot_<cwd>.s-<session id>.md`）を指定する | — |
 | `/context-refresh` の自動起動 | ターン終了時にコンテキスト 90% 以上 | `~/.claude/hooks/ctx-config.sh` の `CTX_AUTO_REFRESH_THRESHOLD`。無い場合は `mods/context-refresh/hooks/register.ts` の `DEFAULT_AUTO_PERCENT` |
 | ターンの途中の Claude への知らせ | 80% から。90% からは強めに | 1 つ目は `~/.claude/hooks/ctx-config.sh` の `CTX_HIGH_THRESHOLD`。無い場合の `DEFAULT_NOTE_PERCENT` と、2 つ目の `URGENT_PERCENT` は `mods/context-refresh/hooks/register.ts` |

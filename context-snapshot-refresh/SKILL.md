@@ -28,6 +28,8 @@ description: Use when the user asks to refresh the context (「コンテキス�
 
 パス取得と git 状態の退避を **1回の Bash** で行う（cwd がキー。`/clear` は session_id を作り直すため session_id では復元できない。必ず作業ディレクトリで実行）：
 
+refresh ツールの結果にスナップショットのパスが書いてあるときは、下の `SNAP` にそのパスをそのまま入れる（`snapshot-path` は使わない）。同じフォルダのセッションが同時にリフレッシュしても混ざらないよう、セッションごとの名前になっている。
+
 ```bash
 SNAP="$(bash ~/.claude/hooks/snapshot-path.sh)"
 { git status; echo '=== DIFF ==='; git diff; echo '=== STAGED ==='; git diff --cached; } > "${SNAP%.md}.git.txt" 2>/dev/null
@@ -172,7 +174,7 @@ verbatim 全量を退避済み → `Read <スナップショットパス（.md �
 ## Phase 5: 復元（mod が送るプロンプトで自動開始）
 
 refresh 後の最初のプロンプトで UserPromptSubmit フック（restore-context.sh）がスナップショットを自動注入する。以降は context-restore スキルの手順どおり（報告 → 作業再開 → スナップショット削除）。
-注入されていなければ `Read "$(bash ~/.claude/hooks/snapshot-path.sh)"`（PowerShell では `& "$env:USERPROFILE\.claude\hooks\snapshot-path.ps1"` が出したパス）。
+注入されていなければ `Read "$(bash ~/.claude/hooks/snapshot-path.sh)"`（PowerShell では `& "$env:USERPROFILE\.claude\hooks\snapshot-path.ps1"` が出したパス）。 再開のプロンプトにスナップショットのパスが書いてあるときは、注入の有無にかかわらずそのパスを Read する。
 スナップショットにも付録にも無いことは、ユーザーに聞く前に付録の記録ファイルを検索する（手順は context-restore）。
 
 ## よくある失敗
