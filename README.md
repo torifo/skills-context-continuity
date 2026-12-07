@@ -15,6 +15,14 @@
 - **`hooks/`** — `snapshot-path.sh` (single source of truth for the snapshot path) and `restore-context.sh` (a `UserPromptSubmit` hook that auto-injects a fresh snapshot into context, so restoration needs zero manual steps), plus their PowerShell twins `snapshot-path.ps1` / `restore-context.ps1` for native Windows.
 - **`context-snapshot-refresh`** + **`mods/context-refresh`** (experimental) — `/context-refresh`: the same snapshot, but instead of `/clear` a mod empties the conversation in place, so the session id stays and `/resume` keeps one session. The mod then starts `context-restore` by itself, and also runs the whole thing automatically when a turn ends at 90% context or more. Inside a long turn it asks Claude, from 80% on, to refresh before going further. See [/context-refresh](#context-refresh-keep-the-session-id).
 
+#### Getting notified of new versions
+
+New versions are published as [GitHub Releases](https://github.com/torifo/skills-context-continuity/releases), each with a note of what changed.
+
+1. Open the repository page and choose **Watch → Custom → Releases → Apply**.
+2. GitHub then notifies you (by email and in its notification inbox) each time a release is published. Ordinary pushes do not notify.
+3. To update, run the commands under Install again for the parts you use (they overwrite the copies under `~/.claude`), then restart Claude Code: a session that is already running keeps the mod it started with. `claude plugin list` shows the mod's version.
+
 #### Why cwd-keyed paths
 
 `/clear` mints a brand-new `session_id`, so anything keyed by session id is orphaned the moment you clear. Snapshots are instead keyed by **working directory** (`~/.claude/context_snapshot_<encoded-cwd>.md`) — the only handle that survives a clear. If there is no exact-cwd snapshot, the hook walks the directory **hierarchy** (ancestors, and descendants up to 3 levels, each confirmed against the real filesystem so lookalike siblings never match): one fresh candidate → auto-inject; several → list them and ask instead of guessing.
@@ -140,6 +148,14 @@ Each session keeps the mod's last 300 decisions in `~/.claude/context-refresh-<s
 - **`context-restore`** — `/clear` 後（または同じディレクトリでの新セッション）にスナップショットを読み戻し、ゴールを報告して作業を再開し、スナップショットとサイドカーを削除します。
 - **`hooks/`** — `snapshot-path.sh`（スナップショットパスの単一情報源）と `restore-context.sh`（`UserPromptSubmit` フック。新鮮なスナップショットを自動注入するので、復元に手作業ゼロ）。Windows 用に PowerShell 版の `snapshot-path.ps1` / `restore-context.ps1` もあります。
 - **`context-snapshot-refresh`** ＋ **`mods/context-refresh`**（試験的）— `/context-refresh`：同じスナップショットを取ったうえで、`/clear` の代わりに mod が会話をその場で空にします。session id が変わらないので、`/resume` でも1つのセッションのままです。そのあと mod が `context-restore` を自動で起動します。ターン終了時にコンテキストが 90% 以上なら、この一連の流れを自動で実行します。長いターンの途中でも、80% を超えたら「先にリフレッシュして」と Claude に知らせます。詳しくは [/context-refresh](#context-refreshsession-id-を維持) を参照。
+
+#### 新しい版の通知を受け取る
+
+新しい版は [GitHub の Releases](https://github.com/torifo/skills-context-continuity/releases) として公開し、変わった点を書き添えます。
+
+1. リポジトリのページで **Watch → Custom → Releases → Apply** を選びます。
+2. 以後、リリースが公開されるたびに GitHub から通知（メールと GitHub の通知欄）が届きます。ふつうの push では通知されません。
+3. 更新は、使っている部分について「インストール」のコマンドをもう一度実行します（`~/.claude` の下の写しを上書きします）。そのあと Claude Code を再起動します。動いたままのセッションは、起動したときの mod のままです。mod の版は `claude plugin list` で確かめられます。
 
 #### なぜ cwd キーなのか
 
