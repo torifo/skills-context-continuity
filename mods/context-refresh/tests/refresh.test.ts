@@ -519,3 +519,15 @@ test('mid-turn: the model answering the note by calling the tool runs the refres
   expect(w.compactedTo).toEqual([RESET])
   expect(w.prompts[0]).toContain('context-restore')
 })
+
+test('a subagent calling the refresh tool starts nothing: the main conversation is not its to empty', async ($, on) => {
+  const w = world($, on)
+  await boot($)
+  const turnId = await startTurn($)
+  const result = JSON.stringify(await $.tool.call({ tool: 'mcp__context-refresh__refresh', input: {}, agentId: 'a1' } as never))
+  expect(result).toContain('サブエージェント')
+  await endTurn($, turnId)
+  await w.clock.advance(1000)
+  expect(w.compactions.length).toBe(0)
+  expect(JSON.stringify(await $.command.run({ command: 'context-refresh' } as never))).toContain('context-refresh 開始')
+})
