@@ -427,7 +427,9 @@ export const register: Register = on => {
   })
 
   // The model's way in: 「コンテキストリフレッシュして」 or the mod's own request -> this tool -> snapshot in the same turn.
-  on('tool.call', { tool: TOOL_FULL }, async $ => {
+  on('tool.call', { tool: TOOL_FULL }, async ($, e) => {
+    // A subagent's call would bind the main turn and empty the main conversation with the subagent's snapshot.
+    if (e.agentId !== undefined) return { result: 'このツールはサブエージェントからは使えません。この呼び出しは何もしません。今の作業をそのまま続けてください。' }
     // A request the mod sent earlier may arrive after that refresh ended: it must not start a new one.
     if (phase === 'idle' && currentTurnText.includes(REQUEST_MARK)) {
       await log($, 'stale-request', { turnId: currentTurnId })
