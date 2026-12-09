@@ -9,7 +9,7 @@ const TRANSCRIPT = '/home/u/.claude/projects/-work/sess-1-abcdef.jsonl'
 
 type WorldOpts = {
   percent?: number; snapshotWritten?: boolean; written?: string[]; configPercent?: string; env?: Record<string, string>; cwd?: string; noSender?: boolean
-  messages?: unknown[]; messagesFail?: boolean; transcriptAt?: string; projectDirs?: string[]
+  messages?: unknown[]; messagesFail?: boolean; listFail?: boolean; transcriptAt?: string; projectDirs?: string[]
 }
 
 function world($: Engine, on: On, opts: WorldOpts = {}) {
@@ -78,13 +78,17 @@ function world($: Engine, on: On, opts: WorldOpts = {}) {
   })
   // ~/.claude as the model left it: this run's snapshots (fresh), an old one, a sidecar.
   const written = opts.written ?? (opts.snapshotWritten === false ? [] : ['context_snapshot_-work.md'])
-  on('fs.list', (_$, e) => (listed.push(e), e.path.endsWith('/projects') ? {
+  on('fs.list', (_$, e) => {
+    if (opts.listFail && !e.path.endsWith('/projects')) throw new Error('list unavailable')
+
+    return (listed.push(e), e.path.endsWith('/projects') ? {
     value: (opts.projectDirs ?? ['-work']).map(name => ({ name, kind: 'dir', size: 0, mtimeMs: 1, isLink: false })),
   } : { value: [
     ...written.map(name => ({ name, kind: 'file', size: 10, mtimeMs: mtime, isLink: false })),
     { name: 'context_snapshot_-old.md', kind: 'file', size: 10, mtimeMs: 1, isLink: false },
     { name: 'context_snapshot_-work.git.txt', kind: 'file', size: 10, mtimeMs: 5000, isLink: false },
-  ] }) as never)
+  ] }) as never
+  })
   on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: percent * 10, window: 1000, percent }, rateLimits: [] } }) as never)
   on('prompt.submit', (_$, e) => {
     prompts.push(e.text)
@@ -566,4 +570,25 @@ test('sessions in one folder: the tool names a file of this session, and that fi
   expect(w.prompts[0]).toContain('別のスナップショット')
   expect(w.logs.some(l => l.path === OWN)).toBe(true)
   expect(w.logs.some(l => l.path === SNAP)).toBe(false)
+})
+
+test('a restore turn that works on for more than 10 minutes is not reported as a restore that never started', async ($, on) => {
+  const w = world($, on)
+  await boot($)
+  await toolTurn($, 'コンテキストリフレッシュして')
+  await w.clock.advance(400)
+  const restoring = await startTurn($, w.prompts[0]!)
+  await w.clock.advance(11 * 60 * 1000)
+  expect(w.notifications).toEqual([])
+  await endTurn($, restoring)
+  expect((await $.command.run({ command: 'context-refresh' } as never)).text).toContain('開始')
+})
+
+test('the snapshot cannot be looked for when its turn ends: the refresh stops instead of staying half-way', async ($, on) => {
+  const w = world($, on, { listFail: true })
+  await boot($)
+  await toolTurn($, 'コンテキストリフレッシュして')
+  await w.clock.advance(400)
+  expect(w.compactedTo).toEqual([])
+  expect((await $.command.run({ command: 'context-refresh' } as never)).text).toContain('開始')
 })
