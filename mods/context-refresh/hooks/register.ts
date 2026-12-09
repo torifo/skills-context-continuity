@@ -404,7 +404,7 @@ async function keepSlippedTurn($: EngineInterface, answer: string) {
 function emptyConversation($: EngineInterface, tries = 0) {
   $.clock.after(300, () => {
     void (async () => {
-      const before = await $.session.id()
+      const before = await $.session.id().catch(() => '')
       try {
         // Via /compact, not $.session.compact: a plugin's own call skips its own session.compact hook.
         didReset = false
@@ -453,7 +453,11 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       currentTurnId = e.turnId
       currentTurnText = e.text
-      if (phase === 'restoring' && e.text.includes(RESTORE_MARK)) restoreTurnId = e.turnId
+      if (phase === 'restoring' && e.text.includes(RESTORE_MARK)) {
+        restoreTurnId = e.turnId
+        // The wait was for this turn to start. A restore turn that works on for long is not a restore that never began.
+        clearWait()
+      }
     }
 
     return next(e)
@@ -514,7 +518,8 @@ export const register: Register = on => {
       }
       if (e.reason !== 'answer') await finish($, { failed: 'スナップショット作成が中断されました' })
       else {
-        const found = await findSnapshot($)
+        // A failure here must end the refresh: left in this phase, every later refresh is refused.
+        const found = await findSnapshot($).catch(error => ({ failed: `スナップショットを探せませんでした（${String(error)}）` }))
         await log($, 'snapshot-turn-done', { found })
         if ('failed' in found) await finish($, found)
         else {
