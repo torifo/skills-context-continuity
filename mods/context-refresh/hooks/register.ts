@@ -421,10 +421,11 @@ function emptyConversation($: EngineInterface, tries = 0) {
       restoreTurnId = undefined
       $.ui.log(`context-refresh: 会話を空にしました（session_id ${after}${isSessionKept ? ' 維持' : ` ← ${before} から変化`}）`)
       await log($, 'emptied', { isSessionKept, snapshotPath })
-      $.prompt.submit({ text: restorePrompt(snapshotPath, transcriptPath) }).catch(error => void log($, 'submit-failed', { error: String(error) }))
+      // The wait is set before the submit: the engine can start the restore turn inside the submit, and that start ends the wait.
       waitAtMost($, async () => {
-        if (phase === 'restoring') await finish($, { failed: '会話は空にしましたが、再開のプロンプトが始まりませんでした。何か送れば、スナップショットから復元されます' })
+        if (phase === 'restoring' && restoreTurnId === undefined) await finish($, { failed: '会話は空にしましたが、再開のプロンプトが始まりませんでした。何か送れば、スナップショットから復元されます' })
       })
+      $.prompt.submit({ text: restorePrompt(snapshotPath, transcriptPath) }).catch(error => void log($, 'submit-failed', { error: String(error) }))
     })()
   })
 }

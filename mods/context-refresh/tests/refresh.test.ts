@@ -9,7 +9,7 @@ const TRANSCRIPT = '/home/u/.claude/projects/-work/sess-1-abcdef.jsonl'
 
 type WorldOpts = {
   percent?: number; snapshotWritten?: boolean; written?: string[]; configPercent?: string; env?: Record<string, string>; cwd?: string; noSender?: boolean
-  messages?: unknown[]; messagesFail?: boolean; listFail?: boolean; transcriptAt?: string; projectDirs?: string[]
+  messages?: unknown[]; messagesFail?: boolean; listFail?: boolean; submitStartsTurn?: string; transcriptAt?: string; projectDirs?: string[]
 }
 
 function world($: Engine, on: On, opts: WorldOpts = {}) {
@@ -90,8 +90,10 @@ function world($: Engine, on: On, opts: WorldOpts = {}) {
   ] }) as never
   })
   on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: percent * 10, window: 1000, percent }, rateLimits: [] } }) as never)
-  on('prompt.submit', (_$, e) => {
+  on('prompt.submit', async (_$, e) => {
     prompts.push(e.text)
+    // The engine can start the turn inside the submit, before the caller's next line runs.
+    if (opts.submitStartsTurn !== undefined && e.text.includes('context-restore')) await $.turn.start({ text: e.text, turnId: opts.submitStartsTurn } as never)
 
     return { text: e.text } as never
   })
@@ -590,5 +592,17 @@ test('the snapshot cannot be looked for when its turn ends: the refresh stops in
   await toolTurn($, 'コンテキストリフレッシュして')
   await w.clock.advance(400)
   expect(w.compactedTo).toEqual([])
+  expect((await $.command.run({ command: 'context-refresh' } as never)).text).toContain('開始')
+})
+
+test('the restore turn starts while the restore prompt is still being submitted: its long work is not reported as a restore that never started', async ($, on) => {
+  // 2026-12-14: five more false reports after 0.3.1. The engine started the turn inside the submit, before the wait was set, so the wait was never ended.
+  const w = world($, on, { submitStartsTurn: 'r1' })
+  await boot($)
+  await toolTurn($, 'コンテキストリフレッシュして')
+  await w.clock.advance(400)
+  await w.clock.advance(11 * 60 * 1000)
+  expect(w.notifications).toEqual([])
+  await endTurn($, 'r1')
   expect((await $.command.run({ command: 'context-refresh' } as never)).text).toContain('開始')
 })
