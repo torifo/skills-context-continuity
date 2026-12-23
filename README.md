@@ -277,3 +277,9 @@ mod の直近 300 件の判断は、セッションごとに `~/.claude/context-
 | `/context-refresh` の自動起動 | ターン終了時にコンテキスト 90% 以上 | `~/.claude/hooks/ctx-config.sh` の `CTX_AUTO_REFRESH_THRESHOLD`。無い場合は `mods/context-refresh/hooks/register.ts` の `DEFAULT_AUTO_PERCENT` |
 | ターンの途中の Claude への知らせ | 80% から。90% からは強めに | 1 つ目は `~/.claude/hooks/ctx-config.sh` の `CTX_HIGH_THRESHOLD`。無い場合の `DEFAULT_NOTE_PERCENT` と、2 つ目の `URGENT_PERCENT` は `mods/context-refresh/hooks/register.ts` |
 | 放置した会話のリフレッシュ | 動かない。動かすと、決めた大きさ以上で終わったターンから 55 分後 | `~/.claude/hooks/ctx-config.sh` の `CTX_IDLE_REFRESH_TOKENS`。`IDLE_MS` と `CACHE_LIFE_MS` は `mods/context-refresh/hooks/register.ts` |
+
+---
+
+## License / ライセンス
+
+[MIT](LICENSE) © 2026 torifo
