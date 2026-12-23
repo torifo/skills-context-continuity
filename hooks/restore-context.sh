@@ -38,6 +38,9 @@ SNAPDIR="$HOME_DIR/.claude"
 is_fresh() { [ -f "$1" ] && find "$1" -mmin -60 2>/dev/null | grep -q .; }
 emit_snapshot() { # $1 = snapshot path
     echo "=== CONTEXT SNAPSHOT (自動復元) ==="
+    # Hook output over 10,000 chars is replaced by a file path + a 2,000-char preview,
+    # so anything printed after the snapshot can be dropped. Say what to do FIRST.
+    echo "（このスナップショットを読み込み、context-restore スキルの手順で作業を再開してください。出力が途中で切られて全文が見えないときは、先に次のファイルを Read で最後まで読むこと: $1 ）"
     cat "$1"
     echo "=== END SNAPSHOT ==="
     echo ""
