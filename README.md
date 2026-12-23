@@ -6,6 +6,8 @@
 
 ### skills-context-continuity
 
+![A full Claude Code conversation before and after a refresh: 818,480 tokens per request, then 104,070](docs/before-after.png)
+
 > Context snapshot, clear, and restore — seamless session continuity for Claude Code
 
 [Claude Code](https://claude.ai/code) skills, the hooks that make them automatic, and an optional mod:
@@ -70,7 +72,7 @@ After `/clear`, just send any prompt — the hook injects the snapshot automatic
 
 #### /context-refresh (keep the session id)
 
-Experimental. Checked with the mod's tests (`claude plugin test mods/context-refresh`) and in a real desktop-app session: the conversation went from 813,930 tokens to 1,435 in 21 ms with the same session id, and the restore turn started at about the size of a brand-new session.
+Experimental. Checked with the mod's tests (`claude plugin test mods/context-refresh`) and in real desktop-app sessions: in 14 refreshes on December 22 and 23, 2026, the size of the next request went from 471,000–818,000 tokens to 104,000–133,000, about that of a brand-new session there (system prompt, tools and CLAUDE.md included), with the same session id. Emptying itself took 21 ms.
 
 `/clear` starts a new session, so the conversation before it ends up in a different `/resume` entry. `/context-refresh` keeps the same session and still ends with an almost empty context:
 
@@ -145,6 +147,8 @@ Each session keeps the mod's last 300 decisions in `~/.claude/context-refresh-<s
 
 ### skills-context-continuity
 
+![リフレッシュの前と後：1 回に送る量が 818,480 トークンから 104,070 トークンになった](docs/before-after.png)
+
 > コンテキストのスナップショット保存・クリア・復元 — Claude Code のセッション継続をシームレスに
 
 スキルと、それを自動化するフック、追加の mod のセットです：
@@ -209,7 +213,7 @@ Copy-Item -Force "$src\hooks\*.ps1", "$src\hooks\*.sh" "$env:USERPROFILE\.claude
 
 #### /context-refresh（session id を維持）
 
-試験的な機能です。mod のテスト（`claude plugin test mods/context-refresh`）に加えて、実際のデスクトップアプリのセッションでも確認しました。会話は 813,930 トークンから 1,435 トークンになり（21ms）、session id は変わらず、復元のターンは新しいセッションとほぼ同じ大きさから始まりました。
+試験的な機能です。mod のテスト（`claude plugin test mods/context-refresh`）に加えて、実際のデスクトップアプリのセッションでも確認しました。2026-12-22〜23 の 14 回では、次に送る量が 47 万〜82 万トークンから 10 万〜13 万トークンになりました。新しいセッションとほぼ同じ大きさです（システムプロンプト・ツール・CLAUDE.md を含む）。session id は変わらず、空にするのにかかるのは 21ms でした。
 
 `/clear` は新しいセッションを始めるので、それ以前の会話は `/resume` で別の項目になります。`/context-refresh` は同じセッションのまま、コンテキストをほぼ空にします：
 
