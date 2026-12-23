@@ -11,6 +11,9 @@ const DEFAULT_NOTE_PERCENT = 80
 const URGENT_PERCENT = 90
 const WAIT_LIMIT_MS = 10 * 60 * 1000
 const AUTO_COOLDOWN_MS = 30 * 60 * 1000
+// A subscription's prompt cache lives one hour. After it, the next request rewrites the whole conversation at 40 times the price of reading it.
+const IDLE_MS = 55 * 60 * 1000
+const CACHE_LIFE_MS = 59 * 60 * 1000
 
 // pending: asked for a turn that calls the tool; snapshotting: that turn writes the snapshot.
 type Phase = 'idle' | 'pending' | 'snapshotting' | 'compacting' | 'restoring'
@@ -32,6 +35,12 @@ let notedLevel = 0
 // Set only for an automatic run: the person may be away, so it reports by macOS notification.
 let autoAt: number | undefined
 let autoCooldownUntil = 0
+// A conversation of this many tokens is refreshed when left idle; 0 is off.
+let idleTokens = 0
+let idleTimer: Timer | undefined
+// When the last turn ended (at: 0 while one runs), held by the engine: it may replace this copy of the mod mid-session, timers and variables gone.
+const IDLE_SINCE = { plugin: 'context-refresh', key: 'idleSince' } as const
+let isIdleRun = false
 let currentTurnId: string | undefined
 let currentTurnText = ''
 // Other turns (a Monitor's notifications, the person's next message) may end first; only these count.
@@ -84,11 +93,16 @@ const restorePrompt = (path: string, transcript: string) =>
   `復元が済んだら、このパスと、同じ名前で .md を .git.txt に変えたファイルを消すこと。` +
   (transcript === '' ? '' : `スナップショットに無いことは、ユーザーに聞く前に、空にする前の会話の記録 ${transcript} を検索すること。`)
 
+const IDLE_RESTORE =
+  '放置されていた会話の自動リフレッシュなので、本人は席を外しています。スナップショットのあとに届いた依頼があればそれには応え、無ければ復元の報告をしてください。待っている件の状態（予約・公開・CI など）を読んで確かめるだけのことは、許可を待たずに済ませて結果を報告に入れ、ほかの作業は始めずに次の指示を待ってください。' +
+  '報告には、付録の「最後の返事」で本人の返事を待っている質問や選択肢があれば、それも書いてください。'
+
 const APPENDIX_TITLE = '## 付録：会話記録からの自動抽出（context-refresh mod が追記）'
 const WORDS_LIMIT = 500
 const WORDS_KEPT = 100
 const URLS_KEPT = 80
 const SLIPPED_KEPT = 4000
+const REPLY_KEPT = 4000
 const EDIT_TOOLS = ['Edit', 'Write', 'NotebookEdit', 'MultiEdit']
 const URL_PATTERN = /https?:\/\/[A-Za-z0-9\-._~:/?#@!$&*+,;=%]+/g
 // What reaches the conversation as a user message without the person having typed it.
@@ -123,7 +137,11 @@ async function log($: EngineInterface, event: string, data: Record<string, unkno
   try {
     logLines.push(JSON.stringify({ at: new Date(await $.clock.now()).toISOString(), event, phase, ...data }))
     if (logLines.length > 300) logLines.splice(0, logLines.length - 300)
-    logPath ??= `${await home($)}/.claude/context-refresh-${(await $.session.id()).slice(0, 8)}.log`
+    if (logPath === undefined) {
+      logPath = `${await home($)}/.claude/context-refresh-${(await $.session.id()).slice(0, 8)}.log`
+      // A new process or a fresh copy goes on with the session's log instead of writing over it.
+      if (await $.fs.exists(logPath)) logLines.unshift(...(await $.fs.read(logPath)).trimEnd().split('\n'))
+    }
     await $.fs.write(logPath, `${logLines.join('\n')}\n`)
   } catch {
     // Logging must never stop the refresh.
@@ -141,13 +159,13 @@ function snapshotKey(dir: string): string {
   return key
 }
 
-async function readConfigPercent($: EngineInterface, key: string, fallback: number): Promise<number> {
+async function readConfigNumber($: EngineInterface, key: string, fallback: number, max = 100): Promise<number> {
   const config = `${await home($)}/.claude/hooks/ctx-config.sh`
   if (!(await $.fs.exists(config))) return fallback
   const found = new RegExp(`^\\s*${key}=["']?(\\d+)`, 'm').exec(await $.fs.read(config))
   const n = Number.parseInt(found?.[1] ?? '', 10)
 
-  return Number.isFinite(n) && n > 0 && n <= 100 ? n : fallback
+  return Number.isFinite(n) && n > 0 && n <= max ? n : fallback
 }
 
 // A turn that starts under autoPercent can fill the window before it ends (11/27: 72% -> 98% in one turn), so the model is asked from inside it.
@@ -233,8 +251,13 @@ async function buildAppendix($: EngineInterface): Promise<{ text: string; counts
   const words: string[] = []
   const edits = new Map<string, number>()
   const urls: string[] = []
+  // The last reply before the request for this refresh: what the person answers when they come back.
+  let reply = ''
+  let latest = ''
   for (const m of messages) {
     const text = m.role === 'user' ? personWords(m.text) : m.text
+    if (m.role === 'assistant' && m.text.trim() !== '') latest = m.text
+    else if (m.role === 'user' && (text !== undefined || m.text.includes(REQUEST_MARK))) reply = latest
     if (text === undefined) continue
     if (m.role === 'user') words.push(text)
     for (const url of text.match(URL_PATTERN) ?? []) {
@@ -259,6 +282,9 @@ async function buildAppendix($: EngineInterface): Promise<{ text: string; counts
       ? `記録ファイル: 見つかりませんでした（~/.claude/projects/*/${await $.session.id()}.jsonl を探すこと）`
       : `記録ファイル: ${transcriptPath}`,
     '空にする前の会話はすべてこのファイルに残っている（最後の compact_boundary より前）。本文にも付録にも無いことは、ユーザーに聞く前にここを検索する。',
+    '',
+    `### 最後の返事（Claude の原文・${REPLY_KEPT} 字まで。本人の次の発言は、これへの返事かもしれない）`,
+    reply === '' ? 'なし' : reply.slice(0, REPLY_KEPT),
     '',
     `### ユーザーの発言（原文・古い順・1 件 ${WORDS_LIMIT} 字まで）`,
     ...(words.length > kept.length ? [`（古い ${words.length - kept.length} 件は省略。記録ファイルにある）`] : []),
@@ -326,6 +352,7 @@ async function finish($: EngineInterface, outcome: { failed: string } | 'restore
   phase = 'idle'
   snapshotTurnId = undefined
   restoreTurnId = undefined
+  isIdleRun = false
   $.ui.status(undefined)
   if (outcome === 'restored') {
     await notify($, '✅ refresh 完了', isSessionKept ? '作業を再開しました（session_id 維持）' : '作業を再開しました（session_id が変化）')
@@ -344,6 +371,8 @@ async function bindSnapshotTurn($: EngineInterface) {
     autoAt = undefined
     percentAtStart = (await $.session.usage()).context.percent
   }
+  // The person came back and asked for it themselves: their work goes on after the restore.
+  isIdleRun = isIdleRun && currentTurnText.includes(REQUEST_MARK)
   clearWait()
   armedPath = await sessionSnapshotPath($)
   snapshotPath = ''
@@ -354,13 +383,14 @@ async function bindSnapshotTurn($: EngineInterface) {
   await log($, 'bind', { snapshotTurnId })
 }
 
-// /context-refresh and the 90% trigger: ask for a turn that calls the tool, so the snapshot turn is one we can name.
-async function start($: EngineInterface, percent?: number): Promise<string> {
+// /context-refresh, the 90% trigger and an idle conversation: ask for a turn that calls the tool, so the snapshot turn is one we can name.
+async function start($: EngineInterface, percent?: number, isIdle = false): Promise<string> {
   if (phase !== 'idle') return `context-refresh は実行中です（${phase}）`
   autoAt = percent
+  isIdleRun = isIdle
   percentAtStart = (await $.session.usage()).context.percent
   phase = 'pending'
-  const trigger = percent === undefined ? '手動' : `自動 ${percent}%`
+  const trigger = isIdle ? `自動 放置 ${IDLE_MS / 60_000} 分` : percent === undefined ? '手動' : `自動 ${percent}%`
   await log($, 'start', { trigger })
   // A command.run hook may not submit (it would wait on its own turn): defer to a timer.
   $.clock.after(0, () => {
@@ -375,6 +405,44 @@ async function start($: EngineInterface, percent?: number): Promise<string> {
   await notify($, `🔄 自動 refresh 開始（${percent}%）`, 'snapshot → 会話リセット → 復元')
 
   return `context-refresh 開始（${trigger}）: snapshot → 会話を0に → restore`
+}
+
+function stopIdleTimer() {
+  idleTimer?.cancel()
+  idleTimer = undefined
+}
+
+// Snapshot and restore while the cache is still warm, so the person comes back to a small conversation that is ready.
+async function watchIdle($: EngineInterface) {
+  const { tokens } = (await $.session.usage()).context
+  if (idleTokens === 0 || tokens === undefined || tokens < idleTokens) return
+  const at = await $.clock.now()
+  await $.state.set(IDLE_SINCE, { at, tokens })
+  await log($, 'idle-armed', { tokens })
+  armIdle($, at, tokens, IDLE_MS)
+}
+
+// For a fresh copy of the mod: take up the wait the lost one had begun.
+async function resumeIdle($: EngineInterface) {
+  const { value } = await $.state.get(IDLE_SINCE)
+  if (idleTokens === 0 || value === undefined || value.at === 0) return
+  const leftMs = Math.max(0, value.at + IDLE_MS - (await $.clock.now()))
+  await log($, 'idle-resumed', { tokens: value.tokens, leftMs })
+  armIdle($, value.at, value.tokens, leftMs)
+}
+
+function armIdle($: EngineInterface, endedAt: number, tokens: number, waitMs: number) {
+  stopIdleTimer()
+  idleTimer = $.clock.after(waitMs, () => {
+    void (async () => {
+      const idleMs = (await $.clock.now()) - endedAt
+      const isAgentRunning = (await $.agent.list()).some(a => a.status === 'running')
+      // Timers stand still while the Mac sleeps: once the cache is gone, refreshing costs as much as coming back.
+      const isDue = phase === 'idle' && idleTimer !== undefined && !isAgentRunning && idleMs <= CACHE_LIFE_MS
+      await log($, 'idle-check', { tokens, idleMs, isAgentRunning, isDue })
+      if (isDue && idleTimer !== undefined) await start($, undefined, true)
+    })().catch(error => void log($, 'idle-failed', { error: String(error) }))
+  })
 }
 
 // /compact waits for the session to go idle, so a prompt queued during the snapshot turn runs first.
@@ -425,7 +493,7 @@ function emptyConversation($: EngineInterface, tries = 0) {
       waitAtMost($, async () => {
         if (phase === 'restoring' && restoreTurnId === undefined) await finish($, { failed: '会話は空にしましたが、再開のプロンプトが始まりませんでした。何か送れば、スナップショットから復元されます' })
       })
-      $.prompt.submit({ text: restorePrompt(snapshotPath, transcriptPath) }).catch(error => void log($, 'submit-failed', { error: String(error) }))
+      $.prompt.submit({ text: restorePrompt(snapshotPath, transcriptPath) + (isIdleRun ? IDLE_RESTORE : '') }).catch(error => void log($, 'submit-failed', { error: String(error) }))
     })()
   })
 }
@@ -437,8 +505,10 @@ export const register: Register = on => {
       description: 'snapshot → 会話を完全に空に（session_id 維持）→ context-restore',
     })
     await $.tool.register({ name: TOOL, description: TOOL_DESCRIPTION, isDeferred: false })
-    autoPercent = await readConfigPercent($, 'CTX_AUTO_REFRESH_THRESHOLD', DEFAULT_AUTO_PERCENT).catch(() => DEFAULT_AUTO_PERCENT)
-    notePercent = await readConfigPercent($, 'CTX_HIGH_THRESHOLD', DEFAULT_NOTE_PERCENT).catch(() => DEFAULT_NOTE_PERCENT)
+    autoPercent = await readConfigNumber($, 'CTX_AUTO_REFRESH_THRESHOLD', DEFAULT_AUTO_PERCENT).catch(() => DEFAULT_AUTO_PERCENT)
+    notePercent = await readConfigNumber($, 'CTX_HIGH_THRESHOLD', DEFAULT_NOTE_PERCENT).catch(() => DEFAULT_NOTE_PERCENT)
+    idleTokens = await readConfigNumber($, 'CTX_IDLE_REFRESH_TOKENS', 0, Infinity).catch(() => 0)
+    await resumeIdle($).catch(error => log($, 'idle-failed', { error: String(error) }))
 
     return next(e)
   })
@@ -452,6 +522,11 @@ export const register: Register = on => {
 
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
+      if (idleTimer !== undefined) {
+        stopIdleTimer()
+        await $.state.set(IDLE_SINCE, { at: 0, tokens: 0 }).catch(() => undefined)
+        await log($, 'idle-cancelled', { turnId: e.turnId })
+      }
       currentTurnId = e.turnId
       currentTurnText = e.text
       if (phase === 'restoring' && e.text.includes(RESTORE_MARK)) {
@@ -547,6 +622,8 @@ export const register: Register = on => {
         }
       }
     }
+    // Not after the mod's own request: one that failed would be tried again every hour.
+    if (phase === 'idle' && !currentTurnText.includes(REQUEST_MARK)) await watchIdle($).catch(error => log($, 'idle-failed', { error: String(error) }))
 
     return result
   })
