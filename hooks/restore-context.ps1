@@ -7,6 +7,8 @@ $stdout = [Console]::OpenStandardOutput()
 function Out-Line([string]$Text) { $b = $utf8.GetBytes($Text + "`n"); $stdout.Write($b, 0, $b.Length) }
 function Write-Snapshot([string]$Path) {
     Out-Line '=== CONTEXT SNAPSHOT (自動復元) ==='
+    # Hook output over 10,000 chars is replaced by a file path + a 2,000-char preview: say what to do first.
+    Out-Line "（このスナップショットを読み込み、context-restore スキルの手順で作業を再開してください。出力が途中で切られて全文が見えないときは、先に次のファイルを Read で最後まで読むこと: $Path ）"
     $b = [System.IO.File]::ReadAllBytes($Path); $stdout.Write($b, 0, $b.Length)
     Out-Line '=== END SNAPSHOT ==='
     Out-Line ''

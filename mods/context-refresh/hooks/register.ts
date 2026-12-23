@@ -198,8 +198,11 @@ async function sessionSnapshotPath($: EngineInterface): Promise<string> {
 // The model's shell may cd before it writes, so look for what this run wrote instead of predicting the name.
 async function findSnapshot($: EngineInterface): Promise<{ path: string } | { failed: string }> {
   const dir = `${await home($)}/.claude`
+  const own = `.s-${await $.session.id()}.md`
   const fresh = (await $.fs.list(dir))
     .filter(f => f.kind === 'file' && /^context_snapshot_.+\.md$/.test(f.name) && f.mtimeMs >= startedAt)
+    // Another session's own file is never this run's: taking it would restore that conversation here and delete its snapshot.
+    .filter(f => !/\.s-[^/]+\.md$/.test(f.name) || f.name.endsWith(own))
     .map(f => `${dir}/${f.name}`)
   if (fresh.includes(armedPath)) return { path: armedPath }
   if (fresh.length === 0) return { failed: `今回のスナップショットが見つかりません（${dir}/context_snapshot_*.md）` }
@@ -483,15 +486,17 @@ function emptyConversation($: EngineInterface, tries = 0) {
         return finish($, { failed: '会話を空にできませんでした' })
       }
       if (!didReset) $.ui.toast('context-refresh: 空化フックが動かず通常の compact になりました（復元は続行）')
-      const after = await $.session.id()
+      const after = await $.session.id().catch(() => before)
       isSessionKept = before === after
       phase = 'restoring'
       restoreTurnId = undefined
       $.ui.log(`context-refresh: 会話を空にしました（session_id ${after}${isSessionKept ? ' 維持' : ` ← ${before} から変化`}）`)
       await log($, 'emptied', { isSessionKept, snapshotPath })
       // The wait is set before the submit: the engine can start the restore turn inside the submit, and that start ends the wait.
+      // The folder-keyed hook does not inject a session's own file, so name the file to restore from.
+      const path = snapshotPath
       waitAtMost($, async () => {
-        if (phase === 'restoring' && restoreTurnId === undefined) await finish($, { failed: '会話は空にしましたが、再開のプロンプトが始まりませんでした。何か送れば、スナップショットから復元されます' })
+        if (phase === 'restoring' && restoreTurnId === undefined) await finish($, { failed: `会話は空にしましたが、再開のプロンプトが始まりませんでした。「${path} を読んで復元して」と送ってください` })
       })
       $.prompt.submit({ text: restorePrompt(snapshotPath, transcriptPath) + (isIdleRun ? IDLE_RESTORE : '') }).catch(error => void log($, 'submit-failed', { error: String(error) }))
     })()

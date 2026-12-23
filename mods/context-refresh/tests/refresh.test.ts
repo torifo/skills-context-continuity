@@ -732,3 +732,23 @@ test('idle: a new copy does nothing for a conversation whose cache is long gone,
   await startTurn($)
   expect(w.idleSince()?.at).toBe(0)
 })
+
+test('another session\'s own snapshot written during this run is never taken for this one', async ($, on) => {
+  // This session's model wrote nothing; a session elsewhere refreshed at the same time.
+  const w = world($, on, { written: ['context_snapshot_-other.s-sess-2-zzzzzz.md'] })
+  await boot($)
+  await toolTurn($, 'コンテキストリフレッシュして')
+  await w.clock.advance(400)
+  expect(w.compactedTo).toEqual([])
+  expect(w.notifications.at(-1)?.[2]).toContain('見つかりません')
+})
+
+test('the restore prompt never starts: the stop names the file to restore from', async ($, on) => {
+  const w = world($, on)
+  await boot($)
+  await toolTurn($, 'コンテキストリフレッシュして')
+  await w.clock.advance(400)
+  expect(w.compactedTo).toEqual([RESET])
+  await w.clock.advance(10 * 60 * 1000 + 1)
+  expect(w.notifications.at(-1)?.[2]).toContain(`${SNAP} を読んで復元して`)
+})
