@@ -74,11 +74,13 @@ Experimental. Checked with the mod's tests (`claude plugin test mods/context-ref
 
 1. Claude calls the mod's tool, `mcp__context-refresh__refresh`: when you ask in plain words, or because the mod asked it to (`/context-refresh`, the 90% trigger). The turn that calls the tool writes the same snapshot and `.git.txt` as `context-snapshot-clear`, then just ends. Other turns that end meanwhile (a background Monitor's events, your next message) are ignored.
 2. When the turn ends, the mod looks in `~/.claude` for the snapshot written during this run (by modification time). It does not predict the file name, so it still finds the snapshot when Claude's shell `cd`s before writing. If several were written, it prefers the current directory's, then the project root's.
-3. Before emptying, the mod appends an appendix to the snapshot, taken mechanically from the conversation: your messages verbatim (up to 500 characters each), the files edited with Edit / Write / NotebookEdit (not those a shell command rewrote; the appendix says to search the transcript for those), the URLs that came up, and the path of the session's transcript. A snapshot written by judgement can leave such things out; in one real run it missed two published pages and a Slack thread. If the appendix cannot be made, the refresh goes on with the snapshot as written.
+3. Before emptying, the mod appends an appendix to the snapshot, taken mechanically from the conversation: your messages verbatim (up to 500 characters each), Claude's last reply before the refresh (up to 4,000 characters, since the first thing you say when you come back may answer it), the files edited with Edit / Write / NotebookEdit (not those a shell command rewrote; the appendix says to search the transcript for those), the URLs that came up, and the path of the session's transcript. A snapshot written by judgement can leave such things out; in one real run it missed two published pages and a Slack thread. If the appendix cannot be made, the refresh goes on with the snapshot as written.
 4. The mod runs `/compact` and answers that compaction itself with one marker line, so no summary is made. One line is the minimum: the engine refuses a compaction that leaves no message.
 5. The mod submits a prompt that starts `context-restore` and names the transcript. `restore-context.sh` injects the snapshot as usual. The conversation is empty now, but the transcript `.jsonl` still holds all of it, so for anything the snapshot and the appendix lack, `context-restore` searches the transcript before asking you.
 
 You can also just ask for it in plain words (「コンテキストリフレッシュして」, "refresh the context"). The mod registers a tool, `mcp__context-refresh__refresh`, that Claude calls first; Claude then writes the snapshot in the same turn and the mod does the rest. It also starts by itself when a turn ends normally with the context at 90% or more.
+
+It can also refresh a large conversation that you leave alone. On a subscription the prompt cache lives one hour, and coming back after that rewrites the whole conversation at about 40 times the price of reading it; the larger the conversation, the more that costs. With `CTX_IDLE_REFRESH_TOKENS=500000` in `~/.claude/hooks/ctx-config.sh`, a turn that ends with 500,000 tokens or more starts a 55-minute wait. If no new turn has started and no subagent is running when it runs out, the mod refreshes while the cache is still warm, so you come back to a small conversation. That restore reports and waits for you: it may read the state of what you were waiting on (a booking, a release, CI) and put that in the report, but it starts no other work. The wait survives the engine reloading the mod, and it is dropped after 59 minutes, so a computer that slept past the cache's life does not refresh for nothing. Off unless set. In six days of real use, 57 such runs all restored, all but one in 40 to 130 seconds.
 
 A turn that starts below that can still fill the window before it ends: one real turn went from 72% to 98% in 142 tool calls, and the end-of-turn check never ran. So the mod also looks at the context after every tool call of the main conversation and, past a level, adds a note to that tool's result. Claude reads the note; you never see it.
 
@@ -118,7 +120,7 @@ If you ask for a refresh in a session without the mod, `context-snapshot-refresh
 
 Optional, read from `~/.claude/hooks/` if present (not bundled):
 
-- `ctx-config.sh` setting `CTX_AUTO_REFRESH_THRESHOLD` changes the 90% trigger, and `CTX_HIGH_THRESHOLD` the 80% at which the notes inside a turn begin.
+- `ctx-config.sh` setting `CTX_AUTO_REFRESH_THRESHOLD` changes the 90% trigger, and `CTX_HIGH_THRESHOLD` the 80% at which the notes inside a turn begin. `CTX_IDLE_REFRESH_TOKENS` turns on the refresh of an idle conversation of that many tokens or more (off when missing or 0).
 - `ctx-notify-send.sh "<title>" "<subtitle>" "<body>"` sends a desktop notification when an automatic run starts or finishes, and whenever a run stops partway (manual runs too). Without it (and always on Windows) the mod raises Claude Code's own notification instead; in the desktop app that reaches only your `Notification` hooks.
 
 Each session keeps the mod's last 300 decisions in `~/.claude/context-refresh-<session>.log`, to read when a refresh stops for no clear reason.
@@ -133,6 +135,7 @@ Each session keeps the mod's last 300 decisions in `~/.claude/context-refresh-<s
 | Two sessions refreshing in the same directory (`/context-refresh`, the mod) | no clash: the mod names one snapshot file per session (`context_snapshot_<cwd>.s-<session id>.md`), since a refresh keeps the session id | — |
 | Automatic `/context-refresh` | when a turn ends at 90% context or more | `CTX_AUTO_REFRESH_THRESHOLD` in `~/.claude/hooks/ctx-config.sh`; fallback `DEFAULT_AUTO_PERCENT` in `mods/context-refresh/hooks/register.ts` |
 | Notes to Claude inside a turn | from 80%, and firmly from 90% | `CTX_HIGH_THRESHOLD` in `~/.claude/hooks/ctx-config.sh` for the first; fallback `DEFAULT_NOTE_PERCENT`, and `URGENT_PERCENT` for the second, in `mods/context-refresh/hooks/register.ts` |
+| Refresh of an idle conversation | off; when on, 55 minutes after a turn that ended at the set size or more | `CTX_IDLE_REFRESH_TOKENS` in `~/.claude/hooks/ctx-config.sh`; `IDLE_MS` and `CACHE_LIFE_MS` in `mods/context-refresh/hooks/register.ts` |
 
 ---
 
@@ -208,11 +211,13 @@ Copy-Item -Force "$src\hooks\*.ps1", "$src\hooks\*.sh" "$env:USERPROFILE\.claude
 
 1. Claude が mod のツール `mcp__context-refresh__refresh` を呼びます。普通の言葉で頼んだときのほか、`/context-refresh` や 90% の自動実行では mod が「ツールを呼んで」と頼みます。ツールを呼んだそのターンで `context-snapshot-clear` と同じスナップショットと `.git.txt` を書き、ターンを終えます。その間にほかのターン（バックグラウンドの Monitor の通知、あなたの次の発言など）が終わっても無視します。
 2. ターンが終わると、mod は `~/.claude` から今回の実行中に書かれたスナップショットを更新時刻で探します。ファイル名を予測しないので、Claude のシェルが書く前に `cd` していても見つかります。複数あれば、今のディレクトリ、プロジェクトのルートの順に選びます。
-3. 空にする前に、mod がスナップショットの末尾に付録を足します。会話から機械的に抜き出したもので、あなたの発言の原文（1件500字まで）、Edit・Write・NotebookEdit で編集したファイル（Bash やスクリプトで書き換えたものは出ないので、付録に記録ファイルを検索するよう書いてあります）、会話に出た URL、セッションの会話記録ファイルのパスです。判断で書くスナップショットはこうしたものを落とすことがあり、実際の実行では公開済みのページ2件と Slack のスレッドが抜けました。付録を作れなかったときは、書かれたスナップショットのままリフレッシュを続けます。
+3. 空にする前に、mod がスナップショットの末尾に付録を足します。会話から機械的に抜き出したもので、あなたの発言の原文（1件500字まで）、リフレッシュ直前の Claude の最後の返事（4,000字まで。戻って最初に言うことは、これへの返事かもしれないため）、Edit・Write・NotebookEdit で編集したファイル（Bash やスクリプトで書き換えたものは出ないので、付録に記録ファイルを検索するよう書いてあります）、会話に出た URL、セッションの会話記録ファイルのパスです。判断で書くスナップショットはこうしたものを落とすことがあり、実際の実行では公開済みのページ2件と Slack のスレッドが抜けました。付録を作れなかったときは、書かれたスナップショットのままリフレッシュを続けます。
 4. mod が `/compact` を起動し、その compact に自分で答えて会話をマーカー1行だけにします。要約は作りません。1行残すのは、メッセージが0件になる compact をエンジンが受け付けないためです。
 5. mod が `context-restore` を起動するプロンプトを、会話記録ファイルのパスを添えて送ります。スナップショットはいつもどおり `restore-context.sh` が注入します。会話は空になっても会話記録の `.jsonl` には全部残っているので、スナップショットにも付録にも無いことは、`context-restore` があなたに聞く前にそこを検索します。
 
 普通の言葉で頼むこともできます（「コンテキストリフレッシュして」など）。mod が `mcp__context-refresh__refresh` というツールを登録しており、Claude はまずそれを呼び、同じターンでスナップショットを書きます。残りは mod が進めます。ターンが普通に終わった時点でコンテキストが 90% 以上なら、自動で始まります。
+
+大きな会話を放置したときに、リフレッシュさせることもできます。サブスクリプションではプロンプトのキャッシュが 1 時間で切れ、そのあとに戻ると会話全体を、読むときの 40 倍ほどの値段で書き直します。会話が大きいほど高くつきます。`~/.claude/hooks/ctx-config.sh` に `CTX_IDLE_REFRESH_TOKENS=500000` と書くと、50 万トークン以上でターンが終わったときに 55 分待ちます。その間に新しいターンが始まらず、サブエージェントも動いていなければ、キャッシュが切れる前にリフレッシュします。戻ったときには小さい会話になっています。この復元は報告してあなたを待ちます。待っていた件の状態（予約・公開・CI など）を読んで報告に入れることはありますが、ほかの作業は始めません。待ちはエンジンが mod を読み直しても引き継ぎ、59 分を過ぎたら捨てます。キャッシュが切れるまで眠っていたコンピューターが、無駄にリフレッシュすることはありません。書かなければ動きません。実際に 6 日使ったところ、57 回とも復元まで終わり、1 回を除いて 40〜130 秒でした。
 
 90% 未満で始まったターンでも、終わる前にウィンドウがいっぱいになることがあります。実際に、72% で始まった 1 つのターンがツール呼び出し 142 回で 98% まで増え、ターン終了時の判定が一度も動きませんでした。そこで mod は、本体の会話のツール呼び出しのたびにコンテキスト量を見て、決めた量を超えたらそのツールの結果に知らせを足します。知らせは Claude が読むもので、画面には出ません。
 
@@ -252,7 +257,7 @@ mod が入っていないセッションでリフレッシュを頼むと、`con
 
 次のファイルが `~/.claude/hooks/` にあれば使います（同梱していません）：
 
-- `ctx-config.sh` の `CTX_AUTO_REFRESH_THRESHOLD` で自動起動の 90% を、`CTX_HIGH_THRESHOLD` でターンの途中の知らせが始まる 80% を変えられます。
+- `ctx-config.sh` の `CTX_AUTO_REFRESH_THRESHOLD` で自動起動の 90% を、`CTX_HIGH_THRESHOLD` でターンの途中の知らせが始まる 80% を変えられます。`CTX_IDLE_REFRESH_TOKENS` を書くと、その大きさ以上の会話を放置したときのリフレッシュが動きます（無いか 0 なら動きません）。
 - `ctx-notify-send.sh "<タイトル>" "<サブタイトル>" "<本文>"` があれば、自動実行の開始・完了と、途中で止まったとき（手動でも）をデスクトップ通知します。無ければ（Windows では常に）Claude Code 標準の通知を使います。デスクトップアプリでは、`Notification` フックにだけ届きます。
 
 mod の直近 300 件の判断は、セッションごとに `~/.claude/context-refresh-<セッション>.log` に残ります。理由が分からず止まったときに読みます。
@@ -267,3 +272,4 @@ mod の直近 300 件の判断は、セッションごとに `~/.claude/context-
 | 同一ディレクトリで2セッションが refresh した場合（`/context-refresh`、mod） | ぶつからない：refresh は session id が変わらないので、mod がセッションごとのファイル名（`context_snapshot_<cwd>.s-<session id>.md`）を指定する | — |
 | `/context-refresh` の自動起動 | ターン終了時にコンテキスト 90% 以上 | `~/.claude/hooks/ctx-config.sh` の `CTX_AUTO_REFRESH_THRESHOLD`。無い場合は `mods/context-refresh/hooks/register.ts` の `DEFAULT_AUTO_PERCENT` |
 | ターンの途中の Claude への知らせ | 80% から。90% からは強めに | 1 つ目は `~/.claude/hooks/ctx-config.sh` の `CTX_HIGH_THRESHOLD`。無い場合の `DEFAULT_NOTE_PERCENT` と、2 つ目の `URGENT_PERCENT` は `mods/context-refresh/hooks/register.ts` |
+| 放置した会話のリフレッシュ | 動かない。動かすと、決めた大きさ以上で終わったターンから 55 分後 | `~/.claude/hooks/ctx-config.sh` の `CTX_IDLE_REFRESH_TOKENS`。`IDLE_MS` と `CACHE_LIFE_MS` は `mods/context-refresh/hooks/register.ts` |

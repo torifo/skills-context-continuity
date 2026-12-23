@@ -10,10 +10,15 @@ const TRANSCRIPT = '/home/u/.claude/projects/-work/sess-1-abcdef.jsonl'
 type WorldOpts = {
   percent?: number; snapshotWritten?: boolean; written?: string[]; configPercent?: string; env?: Record<string, string>; cwd?: string; noSender?: boolean
   messages?: unknown[]; messagesFail?: boolean; listFail?: boolean; submitStartsTurn?: string; transcriptAt?: string; projectDirs?: string[]
+  idleTokens?: number; agents?: string[]; idleSince?: { at: number; tokens: number }
 }
 
 function world($: Engine, on: On, opts: WorldOpts = {}) {
-  const clock = mock.clock(on, { now: 1000 })
+  // A Mac that slept: the clock on the wall went on while the timers stood still.
+  let slept = 0
+  const onClock = ((name: string, answer: (...args: unknown[]) => unknown) =>
+    name !== 'clock.now' ? on(name as never, answer as never) : on(name, async (...args: unknown[]) => ({ value: ((await answer(...args)) as { value: number }).value + slept }) as never)) as unknown as On
+  const clock = mock.clock(onClock, { now: 1000 })
   mock.env(on, opts.env ?? { HOME: '/home/u' })
   const prompts: string[] = []
   const compactions: unknown[] = []
@@ -25,6 +30,10 @@ function world($: Engine, on: On, opts: WorldOpts = {}) {
   const logs: { path: string; text: string }[] = []
   let mtime = opts.snapshotWritten === false ? 0 : 5000
   let percent = opts.percent ?? 10
+  let held = opts.idleSince
+  on('state.get', () => ({ value: { value: held, version: held === undefined ? 0 : 1 } }) as never)
+  on('state.set', (_$, e) => ((held = e.value as typeof held), { value: { isSet: true, version: 1 } }) as never)
+  on('agent.list', () => ({ value: (opts.agents ?? []).map(status => ({ status })) }) as never)
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('turn.start', (_$, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: 'ok' }))
@@ -55,12 +64,12 @@ function world($: Engine, on: On, opts: WorldOpts = {}) {
     if (path.endsWith('ctx-notify-send.sh')) return { value: !opts.noSender } as never
     if (path.endsWith('.jsonl')) return { value: path === (opts.transcriptAt ?? TRANSCRIPT) } as never
 
-    return { value: path.endsWith('ctx-config.sh') && opts.configPercent !== undefined } as never
+    return { value: path.endsWith('ctx-config.sh') && (opts.configPercent ?? opts.idleTokens) !== undefined } as never
   })
   on('fs.read', (_$, e) =>
     e.path.endsWith('.md')
       ? ({ value: '# Claude Context Snapshot\n本文\n' }) as never
-      : ({ value: `CTX_HIGH_THRESHOLD=80\nCTX_AUTO_REFRESH_THRESHOLD=${opts.configPercent}\n` }) as never)
+      : ({ value: `CTX_HIGH_THRESHOLD=80\nCTX_AUTO_REFRESH_THRESHOLD=${opts.configPercent ?? 90}\nCTX_IDLE_REFRESH_TOKENS=${opts.idleTokens ?? 0}\n` }) as never)
   on('session.messages', () => {
     if (opts.messagesFail) throw new Error('messages unavailable')
 
@@ -105,7 +114,7 @@ function world($: Engine, on: On, opts: WorldOpts = {}) {
 
   return {
     clock, prompts, compactions, compactedTo, notifications, uiNotes, runs, listed, logs,
-    setMtime: (m: number) => (mtime = m), setPercent: (p: number) => (percent = p),
+    setMtime: (m: number) => (mtime = m), setPercent: (p: number) => (percent = p), sleepMac: (ms: number) => (slept = ms), idleSince: () => held,
   }
 }
 
@@ -605,4 +614,121 @@ test('the restore turn starts while the restore prompt is still being submitted:
   expect(w.notifications).toEqual([])
   await endTurn($, 'r1')
   expect((await $.command.run({ command: 'context-refresh' } as never)).text).toContain('開始')
+})
+
+const MIN = 60 * 1000
+
+test('idle: a large conversation left for 55 minutes is refreshed quietly, and the restore waits for the person', async ($, on) => {
+  const w = world($, on, { percent: 40, idleTokens: 300 })
+  await boot($)
+  await workTurn($)
+  await w.clock.advance(54 * MIN)
+  expect(w.prompts).toEqual([])
+  await w.clock.advance(2 * MIN)
+  expect(w.prompts[0]).toContain('自動 放置 55 分')
+
+  w.setMtime(60 * MIN)
+  await toolTurn($, w.prompts[0]!)
+  await w.clock.advance(400)
+  expect(w.compactedTo).toEqual([RESET])
+  expect(w.prompts[1]).toContain('ほかの作業は始めずに次の指示を待って')
+  w.setPercent(10)
+  await restoreTurn($, w.prompts[1]!)
+  await w.clock.advance(120 * MIN)
+  expect(w.prompts).toHaveLength(2)
+  expect(w.notifications).toEqual([])
+})
+
+test('idle: a refresh the person asks for afterwards resumes the work as usual', async ($, on) => {
+  const w = world($, on, { percent: 40, idleTokens: 300 })
+  await boot($)
+  await workTurn($)
+  await w.clock.advance(56 * MIN)
+  w.setMtime(60 * MIN)
+  await toolTurn($, w.prompts[0]!)
+  await w.clock.advance(400)
+  await restoreTurn($, w.prompts[1]!)
+  w.setMtime(300 * MIN)
+  await toolTurn($, 'コンテキストリフレッシュして')
+  await w.clock.advance(400)
+  expect(w.prompts[2]).toContain('context-restore')
+  expect(w.prompts[2]).not.toContain('ほかの作業は始めずに次の指示を待って')
+})
+
+test('idle: each turn starts the 55 minutes over, and a running turn is never idle', async ($, on) => {
+  const w = world($, on, { percent: 40, idleTokens: 300 })
+  await boot($)
+  await workTurn($)
+  await w.clock.advance(40 * MIN)
+  const turnId = await startTurn($)
+  await w.clock.advance(90 * MIN)
+  expect(w.prompts).toEqual([])
+  await endTurn($, turnId)
+  await w.clock.advance(54 * MIN)
+  expect(w.prompts).toEqual([])
+  await w.clock.advance(2 * MIN)
+  expect(w.prompts).toHaveLength(1)
+})
+
+const LEFT_ALONE: [string, WorldOpts, number][] = [
+  ['a small conversation', { percent: 20, idleTokens: 300 }, 0],
+  ['no setting', { percent: 40 }, 0],
+  ['an agent still running', { percent: 40, idleTokens: 300, agents: ['running'] }, 0],
+  ['a Mac that slept past the hour', { percent: 40, idleTokens: 300 }, 10 * MIN],
+]
+for (const [why, opts, slept] of LEFT_ALONE) {
+  test(`idle: left alone with ${why}`, async ($, on) => {
+    const w = world($, on, opts)
+    await boot($)
+    await workTurn($)
+    w.sleepMac(slept)
+    await w.clock.advance(60 * MIN)
+    expect(w.prompts).toEqual([])
+  })
+}
+
+test('idle: a run that fails is not tried again until the person comes back', async ($, on) => {
+  const w = world($, on, { percent: 40, idleTokens: 300, snapshotWritten: false })
+  await boot($)
+  await workTurn($)
+  await w.clock.advance(56 * MIN)
+  await toolTurn($, w.prompts[0]!)
+  expect(w.notifications[0]?.[0]).toBe('Claude Code — ❌ refresh 中止')
+  await w.clock.advance(180 * MIN)
+  expect(w.prompts).toHaveLength(1)
+})
+
+test('the appendix carries the last reply word for word: the person may come back and answer it', async ($, on) => {
+  const say = (role: string, text: string) => ({ role, text, toolUses: [] })
+  const w = world($, on, { messages: [
+    say('user', '案を出して'), say('assistant', '調べます'), say('assistant', '案 A と案 B があります。どちらにしますか？'),
+    say('user', 'context-refresh mod からの依頼（自動 放置 55 分）です。'), say('assistant', 'スナップショットを書きます'),
+    say('user', 'Base directory for this skill: /x'), say('assistant', 'スナップショット作成完了'),
+  ] })
+  await boot($)
+  await toolTurn($, 'コンテキストリフレッシュして')
+  await w.clock.advance(400)
+  const appendix = w.logs.find(l => l.path === SNAP)!.text
+  expect(appendix).toContain('案 A と案 B があります。どちらにしますか？')
+  expect(appendix.split('### ユーザーの発言')[0]).not.toContain('スナップショットを書きます')
+})
+
+test('idle: the engine replaced the mod\'s copy 20 minutes in (its timers gone): the new copy waits the 35 minutes left', async ($, on) => {
+  const w = world($, on, { percent: 60, idleTokens: 300, idleSince: { at: 1000 - 20 * MIN, tokens: 600 } })
+  await boot($)
+  await w.clock.advance(34 * MIN)
+  expect(w.prompts).toEqual([])
+  await w.clock.advance(2 * MIN)
+  expect(w.prompts[0]).toContain('自動 放置 55 分')
+})
+
+test('idle: a new copy does nothing for a conversation whose cache is long gone, or one a turn has touched since', async ($, on) => {
+  const w = world($, on, { percent: 60, idleTokens: 300, idleSince: { at: 1000 - 90 * MIN, tokens: 600 } })
+  await boot($)
+  await w.clock.advance(120 * MIN)
+  expect(w.prompts).toEqual([])
+  await workTurn($)
+  expect(w.idleSince()?.at).toBeGreaterThan(0)
+  await startTurn($)
+  expect(w.idleSince()?.at).toBe(0)
 })
