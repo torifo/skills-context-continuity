@@ -95,7 +95,7 @@ A turn that starts below that can still fill the window before it ends: one real
 
 Each level is given once per turn, so a turn that starts above 80% is asked at its first tool call. A subagent's tool calls and a refresh already under way get no note. The snapshot records the rest of the request as its next actions, and the restore turn carries on from there. Whether Claude calls the tool is its own judgement: the note asks, it does not stop the turn.
 
-Install (macOS, Linux, WSL and native Windows). The mod runs inside Claude Code and calls no shell; on Windows it uses `USERPROFILE` and the `C:/…` form of paths, as `snapshot-path.ps1` does. Windows is checked with the mod's tests under Windows paths, not yet on a real machine.
+Install (macOS, Linux, WSL and native Windows). The mod runs inside Claude Code and calls no shell, except to send notifications through `ctx-notify-send.sh` when that script is installed; on Windows it uses `USERPROFILE` and the `C:/…` form of paths, as `snapshot-path.ps1` does. Windows is checked with the mod's tests under Windows paths, not yet on a real machine.
 
 ```bash
 cp -r /tmp/skills-context-continuity/context-snapshot-refresh ~/.claude/skills/
@@ -236,7 +236,7 @@ Copy-Item -Force "$src\hooks\*.ps1", "$src\hooks\*.sh" "$env:USERPROFILE\.claude
 
 それぞれ 1 つのターンに 1 回だけ出すので、80% 以上で始まったターンでは最初のツール呼び出しで聞きます。サブエージェントのツール呼び出しと、リフレッシュの実行中には出しません。スナップショットには依頼の残りを次のアクションとして書き、復元のターンがそこから続けます。ツールを呼ぶかどうかは Claude の判断です。知らせは頼むだけで、ターンを止めはしません。
 
-インストール（macOS・Linux・WSL・ネイティブ Windows）。mod は Claude Code の中で動き、シェルを呼びません。Windows では `snapshot-path.ps1` と同じく `USERPROFILE` と `C:/…` 形式のパスを使います。Windows は Windows 形式のパスでの mod のテストで確認しており、実機ではまだ試していません。
+インストール（macOS・Linux・WSL・ネイティブ Windows）。mod は Claude Code の中で動き、シェルを呼びません（`ctx-notify-send.sh` を置いているときの通知だけは、それを通します）。Windows では `snapshot-path.ps1` と同じく `USERPROFILE` と `C:/…` 形式のパスを使います。Windows は Windows 形式のパスでの mod のテストで確認しており、実機ではまだ試していません。
 
 ```bash
 cp -r /tmp/skills-context-continuity/context-snapshot-refresh ~/.claude/skills/
