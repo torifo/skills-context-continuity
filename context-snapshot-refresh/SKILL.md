@@ -1,6 +1,6 @@
 ---
 name: context-snapshot-refresh
-description: Use when the user asks to refresh the context (「コンテキストリフレッシュして」「リフレッシュして」「context refresh」) or when the context-refresh mod asks for a snapshot - writes the same complete session snapshot as context-snapshot-clear, then ends the turn; the mod empties the conversation (session_id kept) and triggers context-restore. Never run /clear or /compact yourself.
+description: Use when the user asks to refresh the context (「コンテキストリフレッシュして」「リフレッシュして」「コンリフ」「context refresh」) or when the context-refresh mod asks for a snapshot - writes the same complete session snapshot as context-snapshot-clear, then ends the turn; the mod empties the conversation (session_id kept) and triggers context-restore. Never run /clear or /compact yourself.
 ---
 
 # Context Snapshot Refresh
@@ -20,7 +20,7 @@ description: Use when the user asks to refresh the context (「コンテキス�
 
 - **mod から「context-snapshot-refresh を実行」というプロンプトが来た**（`/context-refresh` か 90% 自動）→ mod は準備済み。そのまま Phase 1 へ。
 - **ツールの結果の後ろに「context-refresh mod からの知らせ」が付いた**（ターンの途中でコンテキストが 80%・90% を超えた）→ 知らせのとおり、残りの作業が長ければ区切りのよい所で `mcp__context-refresh__refresh` を呼び、同じターンで Phase 1 へ進む。スナップショットの「進行中」と「次のアクション」に、いまの依頼の残りを具体的に書く（復元後にそこから続けるため）。
-- **ユーザーが自然言語で頼んだ**（「コンテキストリフレッシュして」など）→ 最初に `mcp__context-refresh__refresh` ツールを呼ぶ（引数なし）。結果の指示どおり、同じターンで Phase 1 へ進む。
+- **ユーザーが自然言語で頼んだ**（「コンテキストリフレッシュして」「コンリフ」など）→ 最初に `mcp__context-refresh__refresh` ツールを呼ぶ（引数なし）。結果の指示どおり、同じターンで Phase 1 へ進む。
 - **そのツールが無い**（mod が読み込まれていないセッション。mod の設定はプロセス起動時にしか読まれないので、導入前から続くセッションがこれに当たる）→ **スナップショットは書かない**（書くと次のプロンプトで先に注入され、復元とリフレッシュが混ざる）。次のとおり案内してターンを終える：
   「このセッションは mod を入れる前に起動したので、リフレッシュの仕組みが入っていません。デスクトップアプリなら ⌘Q で終了して開き直し、このセッションをもう一度開いてから同じように頼んでください（session_id はそのままで mod が入ります。ターミナルなら `claude --resume <id>`）。今すぐ空にしたい場合は context-snapshot-clear と `/clear` で進めます（session_id は変わります）。」
 

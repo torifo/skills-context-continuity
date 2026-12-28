@@ -68,7 +68,7 @@ const requestPrompt = (trigger: string) =>
 
 const TOOL_DESCRIPTION =
   'Context refresh: saves a snapshot, empties this conversation while keeping the same session id, then resumes from the snapshot automatically. ' +
-  'Call this when the user asks to refresh the context (e.g. 「コンテキストリフレッシュして」「リフレッシュして」「context refresh」) or when the context-refresh mod asks you to. ' +
+  'Call this when the user asks to refresh the context (e.g. 「コンテキストリフレッシュして」「リフレッシュして」「context refresh」, or 「コンリフ」 for short; 「コンフリ」 is a merge conflict, not this) or when the context-refresh mod asks you to. ' +
   'Do not call it when the user only mentions a refresh (for example that one stopped) without asking for one now. ' +
   'Call it first, then follow its result. Never run /clear or /compact for this.'
 
