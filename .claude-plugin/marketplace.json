@@ -1,0 +1,12 @@
+{
+  "name": "torifo-context",
+  "owner": { "name": "torifo", "url": "https://github.com/torifo" },
+  "description": "Context continuity for Claude Code: empty a long conversation in place and pick the work up again, in the same session",
+  "plugins": [
+    {
+      "name": "context-refresh",
+      "source": "./mods/context-refresh",
+      "description": "Snapshots a long conversation, empties it in place (same session id), and restores the work by itself. Runs on request, or automatically at 90% context"
+    }
+  ]
+}

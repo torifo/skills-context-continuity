@@ -18,7 +18,7 @@ description: Use when the user asks to refresh the context (「コンテキス�
 
 ## Phase 0: 起動経路の確認
 
-- **mod から「context-snapshot-refresh を実行」というプロンプトが来た**（`/context-refresh` か 90% 自動）→ mod は準備済み。そのまま Phase 1 へ。
+- **「context-refresh mod からの依頼」というプロンプトが来た**（`/context-refresh`・90% 自動・放置）→ `mcp__context-refresh__refresh` を呼び、結果の指示どおり、同じターンで Phase 1 へ進む。
 - **ツールの結果の後ろに「context-refresh mod からの知らせ」が付いた**（ターンの途中でコンテキストが 80%・90% を超えた）→ 知らせのとおり、残りの作業が長ければ区切りのよい所で `mcp__context-refresh__refresh` を呼び、同じターンで Phase 1 へ進む。スナップショットの「進行中」と「次のアクション」に、いまの依頼の残りを具体的に書く（復元後にそこから続けるため）。
 - **ユーザーが自然言語で頼んだ**（「コンテキストリフレッシュして」「コンリフ」など）→ 最初に `mcp__context-refresh__refresh` ツールを呼ぶ（引数なし）。結果の指示どおり、同じターンで Phase 1 へ進む。
 - **そのツールが無い**（mod が読み込まれていないセッション。mod の設定はプロセス起動時にしか読まれないので、導入前から続くセッションがこれに当たる）→ **スナップショットは書かない**（書くと次のプロンプトで先に注入され、復元とリフレッシュが混ざる）。次のとおり案内してターンを終える：
@@ -26,20 +26,18 @@ description: Use when the user asks to refresh the context (「コンテキス�
 
 ## Phase 1: 状態収集＋git退避（1コマンドで完結）
 
-パス取得と git 状態の退避を **1回の Bash** で行う（cwd がキー。`/clear` は session_id を作り直すため session_id では復元できない。必ず作業ディレクトリで実行）：
-
-refresh ツールの結果にスナップショットのパスが書いてあるときは、下の `SNAP` にそのパスをそのまま入れる（`snapshot-path` は使わない）。同じフォルダのセッションが同時にリフレッシュしても混ざらないよう、セッションごとの名前になっている。
+git 状態の退避を **1回のコマンド** で行う（作業ディレクトリで実行）。`SNAP` には、refresh ツールの結果に書いてあるスナップショットのパスをそのまま入れる。同じフォルダのセッションが同時にリフレッシュしても混ざらないよう、セッションごとの名前になっている。
 
 ```bash
-SNAP="$(bash ~/.claude/hooks/snapshot-path.sh)"
+SNAP='<refresh ツールの結果にあるパス>'
 { git status; echo '=== DIFF ==='; git diff; echo '=== STAGED ==='; git diff --cached; } > "${SNAP%.md}.git.txt" 2>/dev/null
 echo "$SNAP"
 ```
 
-Windows の PowerShell で実行する場合（bash 版と同じパスになるので、どちらで実行してもよい）：
+Windows の PowerShell で実行する場合：
 
 ```powershell
-$SNAP = & "$env:USERPROFILE\.claude\hooks\snapshot-path.ps1"
+$SNAP = '<refresh ツールの結果にあるパス>'
 & { git status; '=== DIFF ==='; git diff; '=== STAGED ==='; git diff --cached } 2>$null | Set-Content -Encoding utf8 ($SNAP -replace '\.md$', '.git.txt')
 $SNAP
 ```
@@ -181,8 +179,7 @@ verbatim 全量を退避済み → `Read <スナップショットパス（.md �
 
 ## Phase 5: 復元（mod が送るプロンプトで自動開始）
 
-refresh 後の最初のプロンプトで UserPromptSubmit フック（restore-context.sh）がスナップショットを自動注入する。以降は context-restore スキルの手順どおり（報告 → 作業再開 → スナップショット削除）。
-注入されていなければ `Read "$(bash ~/.claude/hooks/snapshot-path.sh)"`（PowerShell では `& "$env:USERPROFILE\.claude\hooks\snapshot-path.ps1"` が出したパス）。 再開のプロンプトにスナップショットのパスが書いてあるときは、注入の有無にかかわらずそのパスを Read する。
+mod が送る再開のプロンプトに、スナップショットのパスが書いてある。別のスナップショットが注入されていても、そのパスを Read する。以降は context-restore スキルの手順どおり（報告 → 作業再開 → スナップショット削除）。
 スナップショットにも付録にも無いことは、ユーザーに聞く前に付録の記録ファイルを検索する（手順は context-restore）。
 
 ## よくある失敗

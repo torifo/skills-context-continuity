@@ -15,7 +15,7 @@
 - **`context-snapshot-clear`** — when context usage grows too large, snapshots the complete session state (goals in the user's own words, decisions, in-progress code, errors verbatim, executable next actions), then `/clear`s. Git state (`git status` / `diff` / `diff --cached`) is dumped verbatim to a `.git.txt` sidecar by shell redirection — the model never re-emits what already exists on disk, which keeps snapshotting fast.
 - **`context-restore`** — after `/clear` (or a fresh session in the same directory), reads the snapshot back, reports the restored goal, resumes work, and deletes the snapshot + sidecar.
 - **`hooks/`** — `snapshot-path.sh` (single source of truth for the snapshot path) and `restore-context.sh` (a `UserPromptSubmit` hook that auto-injects a fresh snapshot into context, so restoration needs zero manual steps), plus their PowerShell twins `snapshot-path.ps1` / `restore-context.ps1` for native Windows.
-- **`context-snapshot-refresh`** + **`mods/context-refresh`** (experimental) — `/context-refresh`: the same snapshot, but instead of `/clear` a mod empties the conversation in place, so the session id stays and `/resume` keeps one session. The mod then starts `context-restore` by itself, and also runs the whole thing automatically when a turn ends at 90% context or more. Inside a long turn it asks Claude, from 80% on, to refresh before going further. See [/context-refresh](#context-refresh-keep-the-session-id).
+- **`mods/context-refresh`** (experimental) — a plugin that adds `/context-refresh`, made of a mod and the skills `context-snapshot-refresh` and `context-restore`: the same snapshot, but instead of `/clear` a mod empties the conversation in place, so the session id stays and `/resume` keeps one session. The mod then starts `context-restore` by itself, and also runs the whole thing automatically when a turn ends at 90% context or more. Inside a long turn it asks Claude, from 80% on, to refresh before going further. See [/context-refresh](#context-refresh-keep-the-session-id).
 
 #### Getting notified of new versions
 
@@ -23,7 +23,7 @@ New versions are published as [GitHub Releases](https://github.com/torifo/skills
 
 1. Open the repository page and choose **Watch → Custom → Releases → Apply**.
 2. GitHub then notifies you (by email and in its notification inbox) each time a release is published. Ordinary pushes do not notify.
-3. To update, run the commands under Install again for the parts you use (they overwrite the copies under `~/.claude`), then restart Claude Code: a session that is already running keeps the mod it started with. `claude plugin list` shows the mod's version.
+3. To update the `/context-refresh` plugin, run `claude plugin update context-refresh@torifo-context`. For the parts you copied, run the commands under Install again (they overwrite the copies under `~/.claude`). Then restart Claude Code. `claude plugin list` shows the plugin's version.
 
 #### Why cwd-keyed paths
 
@@ -31,11 +31,13 @@ New versions are published as [GitHub Releases](https://github.com/torifo/skills
 
 #### Install
 
+These steps install the `/clear` version. `/context-refresh` is a plugin and does not need them: see [its own install step](#install-context-refresh).
+
 ```bash
 rm -rf /tmp/skills-context-continuity
 git clone https://github.com/torifo/skills-context-continuity /tmp/skills-context-continuity
 mkdir -p ~/.claude/skills ~/.claude/hooks
-cp -r /tmp/skills-context-continuity/context-snapshot-clear /tmp/skills-context-continuity/context-restore ~/.claude/skills/
+cp -r /tmp/skills-context-continuity/context-snapshot-clear /tmp/skills-context-continuity/mods/context-refresh/skills/context-restore ~/.claude/skills/
 cp /tmp/skills-context-continuity/hooks/snapshot-path.sh /tmp/skills-context-continuity/hooks/restore-context.sh ~/.claude/hooks/
 ```
 
@@ -56,7 +58,7 @@ $src = "$env:TEMP\skills-context-continuity"
 #   Invoke-WebRequest https://github.com/torifo/skills-context-continuity/archive/refs/heads/main.zip -OutFile "$env:TEMP\scc.zip"
 #   Expand-Archive -Force "$env:TEMP\scc.zip" "$env:TEMP"; $src = "$env:TEMP\skills-context-continuity-main"
 New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills", "$env:USERPROFILE\.claude\hooks" | Out-Null
-Copy-Item -Recurse -Force "$src\context-snapshot-clear", "$src\context-restore" "$env:USERPROFILE\.claude\skills\"
+Copy-Item -Recurse -Force "$src\context-snapshot-clear", "$src\mods\context-refresh\skills\context-restore" "$env:USERPROFILE\.claude\skills\"
 Copy-Item -Force "$src\hooks\*.ps1", "$src\hooks\*.sh" "$env:USERPROFILE\.claude\hooks\"
 ```
 
@@ -95,30 +97,35 @@ A turn that starts below that can still fill the window before it ends: one real
 
 Each level is given once per turn, so a turn that starts above 80% is asked at its first tool call. A subagent's tool calls and a refresh already under way get no note. The snapshot records the rest of the request as its next actions, and the restore turn carries on from there. Whether Claude calls the tool is its own judgement: the note asks, it does not stop the turn.
 
-Install (macOS, Linux, WSL and native Windows). The mod runs inside Claude Code and calls no shell, except to send notifications through `ctx-notify-send.sh` when that script is installed; on Windows it uses `USERPROFILE` and the `C:/…` form of paths, as `snapshot-path.ps1` does. Windows is checked with the mod's tests under Windows paths, not yet on a real machine.
+##### Install /context-refresh
+
+In a terminal session (Claude Code 2.1.287 or later):
+
+```text
+/plugin install context-refresh --marketplace torifo/skills-context-continuity
+```
+
+Or from your shell, which also covers the desktop app:
 
 ```bash
-cp -r /tmp/skills-context-continuity/context-snapshot-refresh ~/.claude/skills/
-mkdir -p ~/.claude/mods && cp -r /tmp/skills-context-continuity/mods/context-refresh ~/.claude/mods/
+claude plugin install context-refresh --marketplace torifo/skills-context-continuity
 ```
 
-Native Windows (PowerShell, `$src` as in the Windows section above):
-
-```powershell
-Copy-Item -Recurse -Force "$src\context-snapshot-refresh" "$env:USERPROFILE\.claude\skills\"
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\mods" | Out-Null
-Copy-Item -Recurse -Force "$src\mods\context-refresh" "$env:USERPROFILE\.claude\mods\"
-```
-
-Then add the mod folder to `~/.claude/settings.json`, turn off automatic compaction, and start a new session:
+Then turn off automatic compaction in `~/.claude/settings.json`, which a plugin cannot do for you, and start a new session:
 
 ```json
-{ "env": { "CLAUDE_CODE_PLUGIN_DIRS": "~/.claude/mods/context-refresh", "DISABLE_AUTO_COMPACT": "1" } }
+{ "env": { "DISABLE_AUTO_COMPACT": "1" } }
 ```
+
+The snapshot is saved in `~/.claude`, a folder Claude Code protects. In auto mode it is saved without asking you. In the default and accept-edits modes Claude Code asks you first, and no allow rule turns that off, so a refresh that starts by itself waits at the question until you answer. In `dontAsk` mode the save is denied and the refresh stops.
+
+It works on macOS, Linux and native Windows, and in WSL from a terminal (the desktop app does not load plugins in WSL sessions). The mod runs inside Claude Code and calls no shell, except to send notifications through `ctx-notify-send.sh` when that script is installed; on Windows it uses `USERPROFILE` and the `C:/…` form of paths, as `snapshot-path.ps1` does. Windows is checked with the mod's tests under Windows paths, not yet on a real machine.
+
+**If you installed it by copying (0.4.6 or earlier)**, remove that copy, or it silently wins over the plugin and updates never reach you: take `~/.claude/mods/context-refresh` out of `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json`, then delete `~/.claude/mods/context-refresh` and `~/.claude/skills/context-snapshot-refresh`. Keep `~/.claude/skills/context-restore` if you also use the `/clear` version.
 
 `DISABLE_AUTO_COMPACT` turns off only Claude Code's automatic compaction. Recent versions (seen in 2.1.309) prepare the summary in the background and swap it in at around 73–79% of a 1M window, so the conversation is summarized before the mod's 90% is reached and the refresh never runs. Do not use `DISABLE_COMPACT` instead: it also switches off `/compact` and the compaction the mod uses to empty the conversation. With automatic compaction off, a single turn that runs past the limit is held back only by the mod's notes at 80% and 90%, which ask Claude to refresh and do not force it; run `/compact` by hand if a turn fills the window anyway.
 
-The setting is read when a session's process starts, so a session that was already running before you installed the mod (a long-lived desktop app session, for example) does not have it. Restart that process and reopen the session: quit the desktop app with ⌘Q and open the session again, or in a terminal exit and run `claude --resume <session id>`. The session id stays the same and the mod is loaded. `claude plugin list` shows `context-refresh@inline ... ✔ loaded` when the setting is picked up.
+The setting is read when a session's process starts, so a session that was already running before you added it (a long-lived desktop app session, for example) does not have it. Restart that process and reopen the session: quit the desktop app with ⌘Q and open the session again, or in a terminal exit and run `claude --resume <session id>`. The session id stays the same and the plugin is loaded. `claude plugin list` shows `context-refresh@torifo-context` as enabled.
 
 If you ask for a refresh in a session without the mod, `context-snapshot-refresh` writes no snapshot and tells you to restart instead. A snapshot left on disk would be injected into your next prompt and mix a restore into the refresh.
 
@@ -156,7 +163,7 @@ Each session keeps the mod's last 300 decisions in `~/.claude/context-refresh-<s
 - **`context-snapshot-clear`** — コンテキスト使用率が高くなったら、セッション状態の完全なスナップショット（ユーザーの言葉のままのゴール・決定事項・書きかけコード・エラー verbatim・実行可能な次アクション）を保存して `/clear`。git の状態（`status` / `diff` / `diff --cached`）はシェルのリダイレクトで `.git.txt` サイドカーへ全量退避 — ディスク上に既にあるものをモデルが再出力しないため、スナップショット作成が高速です。
 - **`context-restore`** — `/clear` 後（または同じディレクトリでの新セッション）にスナップショットを読み戻し、ゴールを報告して作業を再開し、スナップショットとサイドカーを削除します。
 - **`hooks/`** — `snapshot-path.sh`（スナップショットパスの単一情報源）と `restore-context.sh`（`UserPromptSubmit` フック。新鮮なスナップショットを自動注入するので、復元に手作業ゼロ）。Windows 用に PowerShell 版の `snapshot-path.ps1` / `restore-context.ps1` もあります。
-- **`context-snapshot-refresh`** ＋ **`mods/context-refresh`**（試験的）— `/context-refresh`：同じスナップショットを取ったうえで、`/clear` の代わりに mod が会話をその場で空にします。session id が変わらないので、`/resume` でも1つのセッションのままです。そのあと mod が `context-restore` を自動で起動します。ターン終了時にコンテキストが 90% 以上なら、この一連の流れを自動で実行します。長いターンの途中でも、80% を超えたら「先にリフレッシュして」と Claude に知らせます。詳しくは [/context-refresh](#context-refreshsession-id-を維持) を参照。
+- **`mods/context-refresh`**（試験的）— `/context-refresh` を足すプラグイン（mod と、スキルの `context-snapshot-refresh`・`context-restore`）：同じスナップショットを取ったうえで、`/clear` の代わりに mod が会話をその場で空にします。session id が変わらないので、`/resume` でも1つのセッションのままです。そのあと mod が `context-restore` を自動で起動します。ターン終了時にコンテキストが 90% 以上なら、この一連の流れを自動で実行します。長いターンの途中でも、80% を超えたら「先にリフレッシュして」と Claude に知らせます。詳しくは [/context-refresh](#context-refreshsession-id-を維持) を参照。
 
 #### 新しい版の通知を受け取る
 
@@ -164,7 +171,7 @@ Each session keeps the mod's last 300 decisions in `~/.claude/context-refresh-<s
 
 1. リポジトリのページで **Watch → Custom → Releases → Apply** を選びます。
 2. 以後、リリースが公開されるたびに GitHub から通知（メールと GitHub の通知欄）が届きます。ふつうの push では通知されません。
-3. 更新は、使っている部分について「インストール」のコマンドをもう一度実行します（`~/.claude` の下の写しを上書きします）。そのあと Claude Code を再起動します。動いたままのセッションは、起動したときの mod のままです。mod の版は `claude plugin list` で確かめられます。
+3. `/context-refresh` のプラグインは `claude plugin update context-refresh@torifo-context` で更新します。コピーして入れた部分は、「インストール」のコマンドをもう一度実行します（`~/.claude` の下の写しを上書きします）。そのあと Claude Code を再起動します。プラグインの版は `claude plugin list` で確かめられます。
 
 #### なぜ cwd キーなのか
 
@@ -172,11 +179,13 @@ Each session keeps the mod's last 300 decisions in `~/.claude/context-refresh-<s
 
 #### インストール
 
+ここの手順で入るのは `/clear` を使う版です。`/context-refresh` はプラグインなので、この手順は要りません（[入れ方](#context-refresh-のインストール)）。
+
 ```bash
 rm -rf /tmp/skills-context-continuity
 git clone https://github.com/torifo/skills-context-continuity /tmp/skills-context-continuity
 mkdir -p ~/.claude/skills ~/.claude/hooks
-cp -r /tmp/skills-context-continuity/context-snapshot-clear /tmp/skills-context-continuity/context-restore ~/.claude/skills/
+cp -r /tmp/skills-context-continuity/context-snapshot-clear /tmp/skills-context-continuity/mods/context-refresh/skills/context-restore ~/.claude/skills/
 cp /tmp/skills-context-continuity/hooks/snapshot-path.sh /tmp/skills-context-continuity/hooks/restore-context.sh ~/.claude/hooks/
 ```
 
@@ -197,7 +206,7 @@ $src = "$env:TEMP\skills-context-continuity"
 #   Invoke-WebRequest https://github.com/torifo/skills-context-continuity/archive/refs/heads/main.zip -OutFile "$env:TEMP\scc.zip"
 #   Expand-Archive -Force "$env:TEMP\scc.zip" "$env:TEMP"; $src = "$env:TEMP\skills-context-continuity-main"
 New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills", "$env:USERPROFILE\.claude\hooks" | Out-Null
-Copy-Item -Recurse -Force "$src\context-snapshot-clear", "$src\context-restore" "$env:USERPROFILE\.claude\skills\"
+Copy-Item -Recurse -Force "$src\context-snapshot-clear", "$src\mods\context-refresh\skills\context-restore" "$env:USERPROFILE\.claude\skills\"
 Copy-Item -Force "$src\hooks\*.ps1", "$src\hooks\*.sh" "$env:USERPROFILE\.claude\hooks\"
 ```
 
@@ -236,30 +245,35 @@ Copy-Item -Force "$src\hooks\*.ps1", "$src\hooks\*.sh" "$env:USERPROFILE\.claude
 
 それぞれ 1 つのターンに 1 回だけ出すので、80% 以上で始まったターンでは最初のツール呼び出しで聞きます。サブエージェントのツール呼び出しと、リフレッシュの実行中には出しません。スナップショットには依頼の残りを次のアクションとして書き、復元のターンがそこから続けます。ツールを呼ぶかどうかは Claude の判断です。知らせは頼むだけで、ターンを止めはしません。
 
-インストール（macOS・Linux・WSL・ネイティブ Windows）。mod は Claude Code の中で動き、シェルを呼びません（`ctx-notify-send.sh` を置いているときの通知だけは、それを通します）。Windows では `snapshot-path.ps1` と同じく `USERPROFILE` と `C:/…` 形式のパスを使います。Windows は Windows 形式のパスでの mod のテストで確認しており、実機ではまだ試していません。
+##### /context-refresh のインストール
+
+ターミナルのセッションで（Claude Code 2.1.287 以降）：
+
+```text
+/plugin install context-refresh --marketplace torifo/skills-context-continuity
+```
+
+シェルから入れる場合（デスクトップアプリでも使えるようになります）：
 
 ```bash
-cp -r /tmp/skills-context-continuity/context-snapshot-refresh ~/.claude/skills/
-mkdir -p ~/.claude/mods && cp -r /tmp/skills-context-continuity/mods/context-refresh ~/.claude/mods/
+claude plugin install context-refresh --marketplace torifo/skills-context-continuity
 ```
 
-ネイティブ Windows（PowerShell。`$src` は上の Windows の節と同じ）：
-
-```powershell
-Copy-Item -Recurse -Force "$src\context-snapshot-refresh" "$env:USERPROFILE\.claude\skills\"
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\mods" | Out-Null
-Copy-Item -Recurse -Force "$src\mods\context-refresh" "$env:USERPROFILE\.claude\mods\"
-```
-
-続けて `~/.claude/settings.json` に mod のフォルダと、自動 compact を止める設定を追加し、新しいセッションを始めます：
+続けて `~/.claude/settings.json` に自動 compact を止める設定を足し（プラグインからは設定できません）、新しいセッションを始めます：
 
 ```json
-{ "env": { "CLAUDE_CODE_PLUGIN_DIRS": "~/.claude/mods/context-refresh", "DISABLE_AUTO_COMPACT": "1" } }
+{ "env": { "DISABLE_AUTO_COMPACT": "1" } }
 ```
+
+スナップショットの保存先は、Claude Code が守っている `~/.claude` です。auto モードでは、聞かれずに保存されます。default と acceptEdits のモードでは、書く前に許可を聞かれます。許可ルールを書いても省けないので、自動で始まったリフレッシュは、答えるまでそこで待ちます。`dontAsk` モードでは保存が拒否され、リフレッシュは止まります。
+
+macOS・Linux・ネイティブ Windows と、ターミナルで使う WSL で動きます（デスクトップアプリの WSL セッションは、プラグインを読み込みません）。mod は Claude Code の中で動き、シェルを呼びません（`ctx-notify-send.sh` を置いているときの通知だけは、それを通します）。Windows では `snapshot-path.ps1` と同じく `USERPROFILE` と `C:/…` 形式のパスを使います。Windows は Windows 形式のパスでの mod のテストで確認しており、実機ではまだ試していません。
+
+**コピーして入れていた場合（0.4.6 以前）** は、その写しを外してください。残っていると、何も表示されないまま写しのほうが使われ、プラグインを更新しても反映されません。`~/.claude/settings.json` の `CLAUDE_CODE_PLUGIN_DIRS` から `~/.claude/mods/context-refresh` を外し、`~/.claude/mods/context-refresh` と `~/.claude/skills/context-snapshot-refresh` を消します。`/clear` を使う版も使っているなら、`~/.claude/skills/context-restore` は残します。
 
 `DISABLE_AUTO_COMPACT` は Claude Code の自動 compact だけを止めます。最近のバージョン（2.1.309 で確認）は要約を裏で先に作っておき、1M のうち 73〜79% ほどで会話を差し替えます。これを止めないと、mod の 90% に届く前に会話が要約に置き換わり、リフレッシュが動きません。`DISABLE_COMPACT` は使わないでください。手動の `/compact` と、mod が会話を空にするのに使う compact まで止まります。自動 compact を止めると、1つのターンが上限まで進むのを抑えるのは、mod が 80% と 90% で出す知らせだけになります。知らせは Claude に頼むもので、強制はしません。それでもいっぱいになったら、手動で `/compact` してください。
 
-この設定はセッションのプロセスが起動するときに読まれます。mod を入れる前から動いているセッション（長く開いたままのデスクトップアプリのセッションなど）には入りません。プロセスを起動し直してセッションを開き直してください。デスクトップアプリなら ⌘Q で終了してそのセッションを開き直し、ターミナルなら終了して `claude --resume <session id>` を実行します。session id はそのままで、mod が入ります。設定が読まれていれば、`claude plugin list` に `context-refresh@inline ... ✔ loaded` と出ます。
+この設定はセッションのプロセスが起動するときに読まれます。設定を足す前から動いているセッション（長く開いたままのデスクトップアプリのセッションなど）には入りません。プロセスを起動し直してセッションを開き直してください。デスクトップアプリなら ⌘Q で終了してそのセッションを開き直し、ターミナルなら終了して `claude --resume <session id>` を実行します。session id はそのままで、プラグインも読み込まれます。入っていれば、`claude plugin list` に `context-refresh@torifo-context` が有効と出ます。
 
 mod が入っていないセッションでリフレッシュを頼むと、`context-snapshot-refresh` はスナップショットを書かずに、再起動するよう案内します。書いてしまうと次のプロンプトで先に注入され、リフレッシュと復元が混ざるためです。
 
