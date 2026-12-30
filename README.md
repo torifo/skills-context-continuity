@@ -105,7 +105,7 @@ In a terminal session (Claude Code 2.1.287 or later):
 /plugin install context-refresh --marketplace torifo/skills-context-continuity
 ```
 
-Or from your shell, which also covers the desktop app:
+Or from your shell (Claude Code 2.1.292 or later; `claude update` gets you there), which also covers the desktop app and VS Code on the same computer:
 
 ```bash
 claude plugin install context-refresh --marketplace torifo/skills-context-continuity
@@ -253,7 +253,7 @@ Copy-Item -Force "$src\hooks\*.ps1", "$src\hooks\*.sh" "$env:USERPROFILE\.claude
 /plugin install context-refresh --marketplace torifo/skills-context-continuity
 ```
 
-シェルから入れる場合（デスクトップアプリでも使えるようになります）：
+シェルから入れる場合（Claude Code 2.1.292 以降。古ければ `claude update`）。同じパソコンのデスクトップアプリと VS Code でも使えるようになります：
 
 ```bash
 claude plugin install context-refresh --marketplace torifo/skills-context-continuity
