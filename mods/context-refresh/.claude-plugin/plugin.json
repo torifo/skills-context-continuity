@@ -1,9 +1,13 @@
 {
   "name": "context-refresh",
+  "displayName": "Context Refresh",
   "version": "0.5.0",
-  "description": "/context-refresh: snapshot -> empty the conversation (same session_id) -> context-restore; auto at 90% when a turn ends, and notes to the model inside a turn from 80%; optionally when a large conversation is left idle for 55 minutes",
+  "description": "Same session id, no typing: at 90% context it saves your work to a snapshot, runs /compact by itself, and picks the work up again",
+  "icon": "./.claude-plugin/icon.png",
   "author": { "name": "torifo", "url": "https://github.com/torifo" },
   "homepage": "https://github.com/torifo/skills-context-continuity",
+  "documentationUrl": "https://github.com/torifo/skills-context-continuity#context-refresh-keep-the-session-id",
+  "supportUrl": "https://github.com/torifo/skills-context-continuity/issues",
   "repository": "https://github.com/torifo/skills-context-continuity",
   "license": "MIT",
   "types": "./types/index.d.ts"
