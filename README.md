@@ -119,7 +119,7 @@ Then turn off automatic compaction in `~/.claude/settings.json`, which a plugin 
 
 The snapshot is saved in `~/.claude`, a folder Claude Code protects. In auto mode it is saved without asking you. In the default and accept-edits modes Claude Code asks you first, and no allow rule turns that off, so a refresh that starts by itself waits at the question until you answer. In `dontAsk` mode the save is denied and the refresh stops.
 
-It works on macOS, Linux and native Windows, and in WSL from a terminal (the desktop app does not load plugins in WSL sessions). The mod runs inside Claude Code and calls no shell, except to send notifications through `ctx-notify-send.sh` when that script is installed; on Windows it uses `USERPROFILE` and the `C:/…` form of paths, as `snapshot-path.ps1` does. Windows is checked with the mod's tests under Windows paths, not yet on a real machine.
+It works on macOS, Linux and native Windows, and in WSL from a terminal (the desktop app does not load plugins in WSL sessions). The mod runs inside Claude Code and starts no other program; on Windows it uses `USERPROFILE` and the `C:/…` form of paths, as `snapshot-path.ps1` does. Windows is checked with the mod's tests under Windows paths, not yet on a real machine.
 
 **If you installed it by copying (0.4.6 or earlier)**, remove that copy, or it silently wins over the plugin and updates never reach you: take `~/.claude/mods/context-refresh` out of `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json`, then delete `~/.claude/mods/context-refresh` and `~/.claude/skills/context-snapshot-refresh`. Keep `~/.claude/skills/context-restore` if you also use the `/clear` version.
 
@@ -129,10 +129,10 @@ The setting is read when a session's process starts, so a session that was alrea
 
 If you ask for a refresh in a session without the mod, `context-snapshot-refresh` writes no snapshot and tells you to restart instead. A snapshot left on disk would be injected into your next prompt and mix a restore into the refresh.
 
-Optional, read from `~/.claude/hooks/` if present (not bundled):
+Optional settings (nothing here is bundled):
 
-- `ctx-config.sh` setting `CTX_AUTO_REFRESH_THRESHOLD` changes the 90% trigger, and `CTX_HIGH_THRESHOLD` the 80% at which the notes inside a turn begin. `CTX_IDLE_REFRESH_TOKENS` turns on the refresh of an idle conversation of that many tokens or more (off when missing or 0).
-- `ctx-notify-send.sh "<title>" "<subtitle>" "<body>"` sends a desktop notification when the 90% automatic run starts or finishes, and whenever a run stops partway (manual and idle runs too). The idle refresh starts and finishes without one. Without it (and always on Windows) the mod raises Claude Code's own notification instead; in the desktop app that reaches only your `Notification` hooks.
+- `~/.claude/hooks/ctx-config.sh`, read if present: `CTX_AUTO_REFRESH_THRESHOLD` changes the 90% trigger, and `CTX_HIGH_THRESHOLD` the 80% at which the notes inside a turn begin. `CTX_IDLE_REFRESH_TOKENS` turns on the refresh of an idle conversation of that many tokens or more (off when missing or 0).
+- A `Notification` hook with the matcher `plugin_notification` in `~/.claude/settings.json` receives the mod's notifications as `title` and `message`, to show on your desktop as you like. The mod raises one when the 90% automatic run starts or finishes, and whenever a run stops partway (manual and idle runs too); the idle refresh starts and finishes without one. In the desktop app they reach only such a hook. Up to 0.5.0 the mod ran `~/.claude/hooks/ctx-notify-send.sh` instead; it no longer does.
 
 Each session keeps the mod's last 300 decisions in `~/.claude/context-refresh-<session>.log`, to read when a refresh stops for no clear reason.
 
@@ -267,7 +267,7 @@ claude plugin install context-refresh --marketplace torifo/skills-context-contin
 
 スナップショットの保存先は、Claude Code が守っている `~/.claude` です。auto モードでは、聞かれずに保存されます。default と acceptEdits のモードでは、書く前に許可を聞かれます。許可ルールを書いても省けないので、自動で始まったリフレッシュは、答えるまでそこで待ちます。`dontAsk` モードでは保存が拒否され、リフレッシュは止まります。
 
-macOS・Linux・ネイティブ Windows と、ターミナルで使う WSL で動きます（デスクトップアプリの WSL セッションは、プラグインを読み込みません）。mod は Claude Code の中で動き、シェルを呼びません（`ctx-notify-send.sh` を置いているときの通知だけは、それを通します）。Windows では `snapshot-path.ps1` と同じく `USERPROFILE` と `C:/…` 形式のパスを使います。Windows は Windows 形式のパスでの mod のテストで確認しており、実機ではまだ試していません。
+macOS・Linux・ネイティブ Windows と、ターミナルで使う WSL で動きます（デスクトップアプリの WSL セッションは、プラグインを読み込みません）。mod は Claude Code の中で動き、ほかのプログラムを起動しません。Windows では `snapshot-path.ps1` と同じく `USERPROFILE` と `C:/…` 形式のパスを使います。Windows は Windows 形式のパスでの mod のテストで確認しており、実機ではまだ試していません。
 
 **コピーして入れていた場合（0.4.6 以前）** は、その写しを外してください。残っていると、何も表示されないまま写しのほうが使われ、プラグインを更新しても反映されません。`~/.claude/settings.json` の `CLAUDE_CODE_PLUGIN_DIRS` から `~/.claude/mods/context-refresh` を外し、`~/.claude/mods/context-refresh` と `~/.claude/skills/context-snapshot-refresh` を消します。`/clear` を使う版も使っているなら、`~/.claude/skills/context-restore` は残します。
 
@@ -277,10 +277,10 @@ macOS・Linux・ネイティブ Windows と、ターミナルで使う WSL で�
 
 mod が入っていないセッションでリフレッシュを頼むと、`context-snapshot-refresh` はスナップショットを書かずに、再起動するよう案内します。書いてしまうと次のプロンプトで先に注入され、リフレッシュと復元が混ざるためです。
 
-次のファイルが `~/.claude/hooks/` にあれば使います（同梱していません）：
+必要なら足せる設定です（同梱していません）：
 
-- `ctx-config.sh` の `CTX_AUTO_REFRESH_THRESHOLD` で自動起動の 90% を、`CTX_HIGH_THRESHOLD` でターンの途中の知らせが始まる 80% を変えられます。`CTX_IDLE_REFRESH_TOKENS` を書くと、その大きさ以上の会話を放置したときのリフレッシュが動きます（無いか 0 なら動きません）。
-- `ctx-notify-send.sh "<タイトル>" "<サブタイトル>" "<本文>"` があれば、90% の自動実行の開始・完了と、途中で止まったとき（手動・放置でも）をデスクトップ通知します。放置のリフレッシュは、始まりと終わりを知らせません。無ければ（Windows では常に）Claude Code 標準の通知を使います。デスクトップアプリでは、`Notification` フックにだけ届きます。
+- `~/.claude/hooks/ctx-config.sh` があれば読みます。`CTX_AUTO_REFRESH_THRESHOLD` で自動起動の 90% を、`CTX_HIGH_THRESHOLD` でターンの途中の知らせが始まる 80% を変えられます。`CTX_IDLE_REFRESH_TOKENS` を書くと、その大きさ以上の会話を放置したときのリフレッシュが動きます（無いか 0 なら動きません）。
+- `~/.claude/settings.json` の `Notification` フックに、matcher を `plugin_notification` にして足すと、mod の通知を `title` と `message` で受け取り、好きな形でデスクトップに出せます。通知するのは、90% の自動実行の開始・完了と、途中で止まったとき（手動・放置でも）です。放置のリフレッシュは、始まりと終わりを知らせません。デスクトップアプリでは、このフックにだけ届きます。0.5.0 までは `~/.claude/hooks/ctx-notify-send.sh` を呼んでいましたが、いまは呼びません。
 
 mod の直近 300 件の判断は、セッションごとに `~/.claude/context-refresh-<セッション>.log` に残ります。理由が分からず止まったときに読みます。
 

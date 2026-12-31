@@ -52,9 +52,8 @@ Everything stays on your computer. The plugin makes no network requests of its o
 | Writes | `~/.claude/context_snapshot_*.md` and `.git.txt` | The snapshot, and the output of `git status` and `git diff`. Claude deletes both after the restore |
 | Writes | `~/.claude/context-refresh-<session>.log` | The mod's last 300 decisions, for troubleshooting |
 | Runs | `/compact`, answered by the mod itself | To empty the conversation without a summary |
-| Runs | `~/.claude/hooks/ctx-notify-send.sh`, only if you made one | Desktop notifications |
 
-The mod also adds its notes at 80% and 90% to the results of Claude's tool calls, and submits the prompt that starts the restore. It approves no permission prompt. In the default and accept-edits modes, Claude Code asks you before the snapshot is saved. In `dontAsk` mode the save is denied and the refresh stops.
+The mod also adds its notes at 80% and 90% to the results of Claude's tool calls, and submits the prompt that starts the restore. It raises a Claude Code notification when an automatic refresh starts, finishes or stops. It starts no other program and approves no permission prompt. In the default and accept-edits modes, Claude Code asks you before the snapshot is saved. In `dontAsk` mode the save is denied and the refresh stops.
 
 A snapshot holds parts of your conversation and your uncommitted changes. If a refresh stops partway, its snapshot stays in `~/.claude` until you delete it.
 

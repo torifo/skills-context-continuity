@@ -1,7 +1,7 @@
 {
   "name": "context-refresh",
   "displayName": "Context Refresh",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Same session id, no typing: at 90% context it saves your work to a snapshot, runs /compact by itself, and picks the work up again",
   "icon": "./.claude-plugin/icon.png",
   "author": { "name": "torifo", "url": "https://github.com/torifo" },

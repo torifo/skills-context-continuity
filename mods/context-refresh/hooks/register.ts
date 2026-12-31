@@ -343,21 +343,13 @@ async function appendToSnapshot($: EngineInterface) {
   }
 }
 
-// Same format and sound as ctx-notify.sh, through its shared sender.
 // Start and finish are notified for automatic runs only; a stop always is, since a toast is invisible in the desktop app.
 async function notify($: EngineInterface, title: string, body: string, isAlways = false) {
   if (autoAt === undefined && !isAlways) return
   const h = await home($)
-  const isWin = await isWindows($)
-  const cwd = isWin ? toWindowsForm(await $.session.cwd()) : await $.session.cwd()
+  const cwd = (await isWindows($)) ? toWindowsForm(await $.session.cwd()) : await $.session.cwd()
   const dir = cwd === h ? '~' : cwd.startsWith(`${h}/`) ? `~${cwd.slice(h.length)}` : cwd
-  const sender = `${h}/.claude/hooks/ctx-notify-send.sh`
   try {
-    if (!isWin && (await $.fs.exists(sender))) {
-      const { exitCode } = await $.process.run(['bash', sender, `Claude Code — ${title}`, dir, body])
-      if (exitCode === 0) return
-    }
-    // No sender script (Windows, or a machine set up from the README alone): the engine's own notification.
     await $.ui.notify(`${dir}: ${body}`, { title: `Claude Code — ${title}` })
   } catch {
     // A notification that fails must not stop the refresh.

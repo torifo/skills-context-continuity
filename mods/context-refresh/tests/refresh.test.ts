@@ -8,7 +8,7 @@ const RESET = [{ role: 'user', text: '（context-refresh: 会話をリセット�
 const TRANSCRIPT = '/home/u/.claude/projects/-work/sess-1-abcdef.jsonl'
 
 type WorldOpts = {
-  percent?: number; snapshotWritten?: boolean; written?: string[]; configPercent?: string; env?: Record<string, string>; cwd?: string; noSender?: boolean
+  percent?: number; snapshotWritten?: boolean; written?: string[]; configPercent?: string; env?: Record<string, string>; cwd?: string
   messages?: unknown[]; messagesFail?: boolean; listFail?: boolean; submitStartsTurn?: string; transcriptAt?: string; projectDirs?: string[]
   idleTokens?: number; agents?: string[]; idleSince?: { at: number; tokens: number }
 }
@@ -24,7 +24,6 @@ function world($: Engine, on: On, opts: WorldOpts = {}) {
   const compactions: unknown[] = []
   const compactedTo: unknown[] = []
   const notifications: string[][] = []
-  const uiNotes: { text: string; title?: string }[] = []
   const runs: string[][] = []
   const listed: unknown[] = []
   const logs: { path: string; text: string }[] = []
@@ -55,16 +54,14 @@ function world($: Engine, on: On, opts: WorldOpts = {}) {
   on('process.run', (_$, e) => {
     const argv = (e as unknown as { argv: string[] }).argv
     runs.push(argv)
-    if (argv[1]?.endsWith('ctx-notify-send.sh')) notifications.push(argv.slice(2))
 
     return { value: { exitCode: 0, stdout: '', stderr: '' } } as never
   })
   on('fs.exists', (_$, e) => {
     const path = String((e as unknown as { path?: string }).path ?? JSON.stringify(e))
-    if (path.endsWith('ctx-notify-send.sh')) return { value: !opts.noSender } as never
     if (path.endsWith('.jsonl')) return { value: path === (opts.transcriptAt ?? TRANSCRIPT) } as never
 
-    return { value: path.endsWith('ctx-config.sh') && (opts.configPercent ?? opts.idleTokens) !== undefined } as never
+    return { value: path.endsWith('ctx-notify-send.sh') || (path.endsWith('ctx-config.sh') && (opts.configPercent ?? opts.idleTokens) !== undefined) } as never
   })
   on('fs.read', (_$, e) =>
     e.path.endsWith('.md')
@@ -81,7 +78,8 @@ function world($: Engine, on: On, opts: WorldOpts = {}) {
     return { value: undefined } as never
   })
   on('ui.notify', (_$, e) => {
-    uiNotes.push(e as unknown as { text: string; title?: string })
+    const { title, text } = e as unknown as { text: string; title?: string }
+    notifications.push([title ?? '', text])
 
     return { value: { isSent: true, channel: 'test' } } as never
   })
@@ -113,7 +111,7 @@ function world($: Engine, on: On, opts: WorldOpts = {}) {
   })
 
   return {
-    clock, prompts, compactions, compactedTo, notifications, uiNotes, runs, listed, logs,
+    clock, prompts, compactions, compactedTo, notifications, runs, listed, logs,
     setMtime: (m: number) => (mtime = m), setPercent: (p: number) => (percent = p), sleepMac: (ms: number) => (slept = ms), idleSince: () => held,
   }
 }
@@ -194,14 +192,16 @@ test('auto at >= 90%: notifies the start, asks for a tool turn, runs, notifies c
   await workTurn($)
   await w.clock.advance(1)
   expect(w.prompts[0]).toContain('自動 92%')
-  expect(w.notifications).toEqual([['Claude Code — 🔄 自動 refresh 開始（92%）', '/work', 'snapshot → 会話リセット → 復元']])
+  expect(w.notifications).toEqual([['Claude Code — 🔄 自動 refresh 開始（92%）', '/work: snapshot → 会話リセット → 復元']])
 
   expect(await toolTurn($, w.prompts[0]!)).toContain('Context at Save には 92% と書くこと')
   await w.clock.advance(400)
   w.setPercent(1)
   await restoreTurn($, w.prompts[1]!)
-  expect(w.notifications[1]).toEqual(['Claude Code — ✅ refresh 完了', '/work', '作業を再開しました（session_id 維持）'])
+  expect(w.notifications[1]).toEqual(['Claude Code — ✅ refresh 完了', '/work: 作業を再開しました（session_id 維持）'])
   expect(w.notifications).toHaveLength(2)
+  // The mod starts no program, whatever scripts the machine has.
+  expect(w.runs).toEqual([])
 })
 
 test('the 10/29 failure: a Monitor notification turn ending first does not stop an automatic refresh', async ($, on) => {
@@ -254,7 +254,7 @@ test('waits at most 10 minutes for the requested turn, then stops with a notific
   await workTurn($)
   await w.clock.advance(10 * 60 * 1000 + 1)
   expect(w.notifications.at(-1)?.[0]).toBe('Claude Code — ❌ refresh 中止')
-  expect(w.notifications.at(-1)?.[2]).toContain('10 分')
+  expect(w.notifications.at(-1)?.[1]).toContain('10 分')
 })
 
 test('after a failed automatic run, no automatic run for 30 minutes', async ($, on) => {
@@ -342,14 +342,14 @@ test('two fresh snapshots from other directories: refuses to guess', async ($, o
   await toolTurn($, 'コンテキストリフレッシュして')
   await w.clock.advance(400)
   expect(w.compactedTo).toEqual([])
-  expect(w.notifications[0]?.[2]).toContain('2 件')
+  expect(w.notifications[0]?.[1]).toContain('2 件')
 })
 
 const WINDOWS = { OS: 'Windows_NT', USERPROFILE: 'C:\\Users\\u' }
 
 test('Windows: no bash, the home is USERPROFILE and paths take the C:/ form the hooks use', async ($, on) => {
   const w = world($, on, {
-    env: WINDOWS, cwd: 'C:\\Users\\u\\work', noSender: true,
+    env: WINDOWS, cwd: 'C:\\Users\\u\\work',
     written: ['context_snapshot_C--Users-u-work.md', 'context_snapshot_C--Users-u-other.md'],
   })
   await boot($, 'C:\\Users\\u\\work')
@@ -361,13 +361,12 @@ test('Windows: no bash, the home is USERPROFILE and paths take the C:/ form the 
   expect(w.runs).toEqual([])
 })
 
-test('Windows: a stop is notified through the engine, not a script', async ($, on) => {
+test('Windows: a stop is notified', async ($, on) => {
   const w = world($, on, { env: WINDOWS, cwd: 'C:\\Users\\u\\work', snapshotWritten: false })
   await boot($, 'C:\\Users\\u\\work')
   await toolTurn($, 'コンテキストリフレッシュして')
-  expect(w.uiNotes).toHaveLength(1)
-  expect(JSON.stringify(w.uiNotes[0])).toContain('❌ refresh 中止')
-  expect(w.runs).toEqual([])
+  expect(w.notifications).toHaveLength(1)
+  expect(w.notifications[0]?.[0]).toContain('❌ refresh 中止')
 })
 
 test('a Japanese directory is named the way snapshot-path.sh names it (one dash per UTF-8 byte)', async ($, on) => {
@@ -378,14 +377,6 @@ test('a Japanese directory is named the way snapshot-path.sh names it (one dash 
   expect(w.prompts[0]).toContain('/home/u/.claude/context_snapshot_-tmp-----------dir-a-b.md')
 })
 
-test('no notification script on a Mac: falls back to the engine notification', async ($, on) => {
-  const w = world($, on, { snapshotWritten: false, noSender: true })
-  await boot($)
-  await toolTurn($, 'コンテキストリフレッシュして')
-  expect(w.notifications).toEqual([])
-  expect(w.uiNotes).toHaveLength(1)
-})
-
 // What the snapshot file holds after the mod appended to it.
 const snapshotAsWritten = (w: ReturnType<typeof world>) => w.logs.filter(l => l.path === SNAP).at(-1)?.text ?? ''
 
@@ -394,7 +385,7 @@ test('the snapshot gets an appendix: the transcript, the person\'s words, edited
   const w = world($, on, { messages: [
     { role: 'user', text: '前回のリフレッシュより前の依頼', toolUses: [] },
     { role: 'user', text: '（context-refresh: 会話をリセットしました）', toolUses: [] },
-    { role: 'user', text: 'スレッドに返信したい https://example.slack.com/archives/C0A/p1?thread_ts=1.2&cid=C0A', toolUses: [] },
+    { role: 'user', text: 'スレッドに返信したい http://localhost:3000/archives/C0A/p1?thread_ts=1.2&cid=C0A', toolUses: [] },
     { role: 'assistant', text: '公開しました：https://claude.ai/artifact/Gf5nu。', toolUses: [
       { tool_use_id: '1', tool: 'Write', input: { file_path: '/work/a.md', content: 'x' } },
       { tool_use_id: '2', tool: 'Edit', input: { file_path: '/work/a.md', old_string: 'x', new_string: 'y' } },
@@ -417,7 +408,7 @@ test('the snapshot gets an appendix: the transcript, the person\'s words, edited
   expect(snap.startsWith('# Claude Context Snapshot\n本文\n')).toBe(true)
   expect(snap).toContain('## 付録：会話記録からの自動抽出')
   expect(snap).toContain(TRANSCRIPT)
-  expect(snap).toContain('1. スレッドに返信したい https://example.slack.com/archives/C0A/p1?thread_ts=1.2&cid=C0A')
+  expect(snap).toContain('1. スレッドに返信したい http://localhost:3000/archives/C0A/p1?thread_ts=1.2&cid=C0A')
   expect(snap).toContain('2. /auto-mode-setup')
   expect(snap).toContain(`3. 長い依頼${'あ'.repeat(496)}…（以下略）`)
   expect(snap).toContain('4. コンテキストリフレッシュして')
@@ -740,7 +731,7 @@ test('another session\'s own snapshot written during this run is never taken for
   await toolTurn($, 'コンテキストリフレッシュして')
   await w.clock.advance(400)
   expect(w.compactedTo).toEqual([])
-  expect(w.notifications.at(-1)?.[2]).toContain('見つかりません')
+  expect(w.notifications.at(-1)?.[1]).toContain('見つかりません')
 })
 
 test('the restore prompt never starts: the stop names the file to restore from', async ($, on) => {
@@ -750,7 +741,7 @@ test('the restore prompt never starts: the stop names the file to restore from',
   await w.clock.advance(400)
   expect(w.compactedTo).toEqual([RESET])
   await w.clock.advance(10 * 60 * 1000 + 1)
-  expect(w.notifications.at(-1)?.[2]).toContain(`${SNAP} を読んで復元して`)
+  expect(w.notifications.at(-1)?.[1]).toContain(`${SNAP} を読んで復元して`)
 })
 
 const say = ($: Engine, text: string, turnId?: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, turnId } as never)
